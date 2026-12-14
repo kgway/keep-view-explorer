@@ -1371,10 +1371,13 @@ const fitPreviewLabels=()=>{
   if(field && field.clientWidth) {
     const style=window.getComputedStyle(field),example=window.getComputedStyle(field,'::placeholder');
     const available=field.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-3;
-    previewMeasureContext.font=example.fontWeight+' 13px '+example.fontFamily;
-    const required=previewMeasureContext.measureText(field.placeholder).width;
-    const size=Math.min(13,Math.max(10,Math.floor(130*available/Math.max(1,required))/10));
-    field.style.setProperty('--kv-example-size',size+'px');
+    previewMeasureContext.font=example.fontWeight+' '+style.fontSize+' '+example.fontFamily;
+    const examples=[msg('例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)'),msg('#仕事 AND NOT (#完了 OR #保留)')];
+    let hint='#A AND NOT (#B OR #C)';
+    for(const text of examples) {
+      if(previewMeasureContext.measureText(text).width<=available) {hint=text;break;}
+    }
+    if(field.placeholder!==hint) field.placeholder=hint;
   }
   for(const select of container.querySelectorAll<HTMLSelectElement>('.kv-primary-tools select')) {
     const style=window.getComputedStyle(select),context=previewMeasureContext;

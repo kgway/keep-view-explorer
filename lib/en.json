@@ -81,6 +81,7 @@
   "終了日": "End date",
   "期間を解除": "Clear date range",
   "タグなし": "No tags",
+  "#仕事 AND NOT (#完了 OR #保留)": "#work AND NOT (#done OR #later)",
   "例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)": "e.g. #work AND NOT #done AND (#hot OR #urgent)",
   "クリア": "Clear",
   "{0} 件": "{0} notes",
