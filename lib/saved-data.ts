@@ -3,8 +3,12 @@ import {record,strings} from "./value-guards";
 
 function tagNode(value: unknown,depth: number=0): TagNode|null {
   const node=record(value);
-  if(depth>64 || typeof node.type!=='string' || !['and','or','not','tag'].includes(node.type)) return null;
+  if(depth>64 || typeof node.type!=='string' || !['and','or','not','tag','text'].includes(node.type)) return null;
   const id=typeof node.id==='string' && node.id?node.id:'root';
+  if(node.type==='text') {
+    if(typeof node.text!=='string' || !node.text.trim()) return null;
+    return {type:'text',id,text:node.text};
+  }
   if(node.type==='tag') return {type:'tag',id,tag:typeof node.tag==='string'?node.tag:''};
   const children=Array.isArray(node.children)? (node.children as unknown[]):[];
   return {type:node.type,id,children:children.slice(0,1000).map((child)=>tagNode(child,depth+1)).filter((child): child is TagNode=>child!==null)};
@@ -33,7 +37,7 @@ function readState(value: unknown): Partial<SavedState> {
   if(source.tagGroupState) state.tagGroupState=flags(source.tagGroupState);
   if(source.resultTreeOpen) state.resultTreeOpen=flags(source.resultTreeOpen);
   const tree=tagNode(source.searchTree);
-  if(tree) state.searchTree=tree;
+  if(tree) state.searchTree=tree.children?tree:{type:'and',id:'root',children:[tree]};
   return state;
 }
 

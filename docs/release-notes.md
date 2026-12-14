@@ -1,5 +1,11 @@
 # Keep View Explorer
 
+## Changes in 1.45.0
+
+- Combine tags and full-text searches with AND, OR and NOT. For example, try `#work AND ("estimate" OR "invoice") AND NOT #done`.
+- Add a text condition from the tree or type a quoted phrase in the search field.
+- Refine the mobile toolbar, dialog controls and dark theme colors. Right-click a selected card to deselect it.
+
 ## Changes in 1.44.6
 
 - Reuse valid search cache entries when reopening a saved search.

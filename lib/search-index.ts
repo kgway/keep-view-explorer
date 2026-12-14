@@ -1,5 +1,5 @@
 import type {App, TFile} from "obsidian";
-import type {Bucket, CacheEntry, CachedMatch, ProgressCallback, SearchResult} from "./types";
+import type {Bucket, CacheEntry, CachedMatch, ProgressCallback, SearchExpression, SearchResult} from "./types";
 
 import {encodeBucket,decodeBucket} from "./search-codec";
 import {IndexedDBSearchStorage} from './search-storage';
@@ -47,7 +47,7 @@ class SearchIndex {
     return !!file && 'stat' in file;
   }
 
-  search(query: string,files: TFile[],{cancelled=()=>false,onProgress=()=>{},updateCache=true}: {cancelled?:()=>boolean,onProgress?:ProgressCallback,updateCache?:boolean}={}) {
+  search(query: string | SearchExpression,files: TFile[],{cancelled=()=>false,onProgress=()=>{},updateCache=true}: {cancelled?:()=>boolean,onProgress?:ProgressCallback,updateCache?:boolean}={}) {
     const result=this.tail.then(()=>this.run(query,files,{cancelled,onProgress,updateCache}));
     this.tail=result.catch(()=>{});
     return result;
@@ -128,7 +128,7 @@ class SearchIndex {
     bucket.dirty=false;
   }
 
-  async run(query: string,files: TFile[],{cancelled,onProgress,updateCache}: {cancelled:()=>boolean,onProgress:ProgressCallback,updateCache:boolean}): Promise<SearchResult> {
+  async run(query: string | SearchExpression,files: TFile[],{cancelled,onProgress,updateCache}: {cancelled:()=>boolean,onProgress:ProgressCallback,updateCache:boolean}): Promise<SearchResult> {
     const matches=new Set( ([] as string[])),settled=new Set( ([] as string[])),errors= ([] as string[]),groups= (new Map() as Map<number,TFile[]>);let completed=0,storageError=false;
     if(this.closed || cancelled()) return {matches,errors,cancelled:true};
     this.storageAvailable=true;
@@ -137,13 +137,24 @@ class SearchIndex {
       try {if(this.storageAvailable && !cancelled()) await this.removeLegacy();} catch {storageError=true;}
     }
     const report=()=>{if(!cancelled()) onProgress(completed,files.length,{matches,settled});};
-    if(query!==this.query) {this.query=query;this.results.clear();}
+    const key=typeof query==='string'?JSON.stringify(query):query.key;
+    if(key!==this.query) {this.query=key;this.results.clear();}
     for(const file of files) {
       const cached=this.results.get(file.path);
-      if(cached && (!updateCache || cached.indexed) && cached.file===file && cached.mtime===file.stat.mtime && cached.size===file.stat.size) {
+      const context=typeof query==='string'?undefined:query.context(file.path);
+      if(cached && cached.context===context && (!updateCache || cached.indexed) && cached.file===file && cached.mtime===file.stat.mtime && cached.size===file.stat.size) {
         if(cached.match) matches.add(file.path);
         settled.add(file.path);
         completed++;continue;
+      }
+      if(typeof query!=='string') {
+        const decided=query.test(file);
+        if(decided!==undefined) {
+          if(decided) matches.add(file.path);
+          settled.add(file.path);
+          completed++;
+          continue;
+        }
       }
       const id=bucketFor(file.path);
       if(!groups.has(id)) groups.set(id,[]);
@@ -161,21 +172,24 @@ class SearchIndex {
         try {
           const entry=bucket.entries.get(path);
           const valid=entry!==undefined && entry.mtime===mtime && entry.size===size && entry.epoch===epoch;
-          let match=normalize(file.basename).includes(query);
-          if(valid) match=match || entry.text.includes(query);
-          else if(updateCache || !match) {
+          const titleMatch=typeof query==='string' && normalize(file.basename).includes(query);
+          let body=valid?entry.text:undefined;
+          if(!valid && (updateCache || !titleMatch)) {
             const text=normalize(await this.app.vault.cachedRead(file));
             if(cancelled() || this.closed) break;
             if(file.path!==path || file.stat.mtime!==mtime || file.stat.size!==size || (this.invalidated.get(path)||0)!==epoch || this.app.vault.getAbstractFileByPath(path)!==file) throw Error('Note changed during indexing');
             if(updateCache) {bucket.entries.set(path,{mtime,size,text,epoch});bucket.dirty=true;}
-            match=match || text.includes(query);
+            body=text;
           }
+          const match=typeof query==='string'?titleMatch || !!body?.includes(query):query.test(file,body);
+          if(match===undefined) throw Error('Incomplete search expression');
           if(match) matches.add(path);
           const oldest=this.results.keys().next();
           const oldestPath= (oldest.value as unknown);
           if(this.results.size>=10000 && typeof oldestPath==='string') this.results.delete(oldestPath);
           // A decision from an uncached note must not skip the next explicit update.
-          this.results.set(path,{file,mtime,size,match,indexed:updateCache || (valid && !bucket.dirty)});
+          const context=typeof query==='string'?undefined:query.context(path);
+          this.results.set(path,{file,mtime,size,match,context,indexed:updateCache || (valid && !bucket.dirty)});
         } catch {
           if(updateCache) {bucket.entries.delete(path);bucket.dirty=true;}
           errors.push(path);

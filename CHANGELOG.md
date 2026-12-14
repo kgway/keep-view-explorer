@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.45.0 — full-text conditions
+
+- Combine tags and full-text searches with AND, OR and NOT. For example, try `#work AND ("estimate" OR "invoice") AND NOT #done`.
+- Add a text condition from the tree or type a quoted phrase in the search field.
+- Refine the mobile toolbar, dialog controls and dark theme colors. Right-click a selected card to deselect it.
+
 ## 1.44.6 — reuse the search index when reopening
 
 - Reuse in-memory decisions and saved index entries when restoring a full-text search.
