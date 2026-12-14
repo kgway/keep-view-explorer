@@ -786,7 +786,7 @@ body.theme-dark .kv-card {
   .kv-toolbar .kv-segmented { width: 196px; }
 }
 @container (max-width: 320px) {
-  .kv-toolbar { column-gap: 0; }
+  .kv-toolbar { gap: 8px 0; }
   .kv-controls .kv-toolbar .kv-primary-tools, .kv-controls .kv-toolbar > .kv-view-actions { gap: 0; }
 }
 @container (max-width: 480px) {
@@ -985,9 +985,9 @@ body.kv-hide-tooltips .tooltip { display: none; }
   .kv-selection-bar { gap: 4px; }
 }
 @container (min-width: 350px) and (max-width: 420px) {
-  .kv-controls .kv-toolbar,
+  .kv-controls .kv-toolbar { gap: 8px var(--size-4-1, 4px); }
   .kv-controls .kv-toolbar .kv-primary-tools,
-  .kv-controls .kv-toolbar > .kv-view-actions { column-gap: var(--size-4-1, 4px); }
+  .kv-controls .kv-toolbar > .kv-view-actions { gap: 0 var(--size-4-1, 4px); }
 }
 
 /* Hover is limited to pointing devices so touch taps cannot leave it latched. */
