@@ -83,7 +83,7 @@ test('mixed filters read each undecided note once and never turn a failed read i
   };
   a.S.searchTree=a.parseFormula('#keep OR ("buy" AND ("CAFE\u0301" OR "estimate") AND NOT "done")');
   for(const index of [null,new SearchIndex(app,'cache',{storage,yieldTask:async()=>{}})]) {
-    const engine=new CardSearch(app,{index});
+    const engine=new CardSearch(app,{index,yieldTask:async()=>{}});
     reads=[];
     const expression=a.mixedSearch(pages,'');
     const result=await engine.search(expression,files);

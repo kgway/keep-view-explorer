@@ -33,7 +33,7 @@ class SearchIndex {
 
   static supported() {return IndexedDBSearchStorage.supported() && typeof CompressionStream!=='undefined' && typeof DecompressionStream!=='undefined';}
 
-  constructor(app: App,directory: string,{yieldTask=()=>new Promise((resolve)=>(typeof window==='undefined'?setTimeout:window.setTimeout)(resolve,0)),memoryLimit=12*1024*1024,storage=new IndexedDBSearchStorage(app)}: {yieldTask?:()=>Promise<void>,memoryLimit?:number,storage?:SearchStorage}={}) {
+  constructor(app: App,directory: string,{yieldTask=()=>new Promise((resolve)=>window.setTimeout(resolve,0)),memoryLimit=12*1024*1024,storage=new IndexedDBSearchStorage(app)}: {yieldTask?:()=>Promise<void>,memoryLimit?:number,storage?:SearchStorage}={}) {
     this.app=app;this.directory=directory;this.yieldTask=yieldTask;this.memoryLimit=memoryLimit;
     this.buckets= (new Map() as Map<number,Bucket>);this.invalidated= (new Map() as Map<string,number>);this.revision=0;this.tail= (Promise.resolve());
     this.query='';this.results=new Map();

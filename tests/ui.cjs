@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
+// The compatibility scanner treats standalone column-gap as multi-column layout.
+assert.doesNotMatch(fs.readFileSync(path.join(root,'styles.css'),'utf8'),/(?:^|[;{])\s*column-gap\s*:/im,'Use grid or flex gap shorthand for toolbar spacing');
 async function resize(page,size) {
   await page.setViewportSize(size);
   if(process.env.KEEP_VIEW_HOST_CSS) await page.evaluate(width=>document.body.classList.toggle('is-mobile',width<=500),size.width);

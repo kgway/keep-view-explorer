@@ -1,5 +1,10 @@
 # Keep View Explorer
 
+## Changes in 1.45.1
+
+- Preserve mobile toolbar spacing using grid gaps.
+- Keep title sorting and search timers bound to their respective objects.
+
 ## Changes in 1.45.0
 
 - Combine tags and full-text searches with AND, OR and NOT. For example, try `#work AND ("estimate" OR "invoice") AND NOT #done`.

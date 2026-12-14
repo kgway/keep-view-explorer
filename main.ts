@@ -1612,12 +1612,12 @@ const buildMasonry = (container: HTMLElement, pages: Page[]) => {
 };
 
 const dateValue = (page: Page,field: string) => field==='mtime'?page.file.mtime:(page.file.property??page.file.ctime);
-const compareTitles=new Intl.Collator(undefined,{sensitivity:'base'}).compare;
+const titleCollator=new Intl.Collator(undefined,{sensitivity:'base'});
 
 const sortArr = (arr: Page[]) => {
   const dir = S.sortOrder==='asc' ? 1 : -1;
   if (S.sortField === 'name') {
-    return [...arr].sort((a,b) => dir * compareTitles(a.file.name,b.file.name));
+    return [...arr].sort((a,b) => dir * titleCollator.compare(a.file.name,b.file.name));
   }
   return [...arr].sort((a,b) => {
     const first=dateValue(a,S.sortField), second=dateValue(b,S.sortField);

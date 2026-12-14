@@ -6,7 +6,7 @@ function fixture(texts,options={}) {
   const files=texts.map((text,i)=>({path:`${i}.md`,basename:`note${i}`,stat:{mtime:1,size:text.length}}));
   const reads=[];
   const app={vault:{getAbstractFileByPath:path=>files.find(file=>file.path===path),cachedRead:async file=>{reads.push(file.path);return texts[files.indexOf(file)];}}};
-  return {files,texts,reads,app,engine:new CardSearch(app,options)};
+  return {files,texts,reads,app,engine:new CardSearch(app,{yieldTask:()=>new Promise(resolve=>setTimeout(resolve,0)),...options})};
 }
 
 test('literal full-text search supports Japanese, one character, punctuation, NFC and whitespace',async()=>{
