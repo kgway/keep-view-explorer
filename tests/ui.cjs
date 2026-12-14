@@ -1229,8 +1229,9 @@ async function checkConditionContrast(page) {
         document.body.append(span);
         const used=span.getBoundingClientRect().width;
         span.remove();
-        return {used,available:field.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),text:field.placeholder,inputSize:style.fontSize,hintSize:hint.fontSize};
+        return {used,available:field.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),text:field.placeholder,inputSize:style.fontSize,hintSize:hint.fontSize,inputFamily:style.fontFamily,hintFamily:hint.fontFamily};
       });
+      assert.equal(example.hintFamily,example.inputFamily,'Formula hint matches the input font family');
       assert.equal(example.hintSize,example.inputSize,'Formula hint matches the input font size');
       assert.match(example.text,/AND NOT .* OR /);
       if(width===1200) assert.equal(example.text,language==='en'?'e.g. #work AND NOT #done AND (#hot OR #urgent)':'例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)');

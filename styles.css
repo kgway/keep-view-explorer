@@ -136,8 +136,7 @@
 }
 .keep-view-root .kv-search-panel input.kv-formula-input { border-radius: var(--kv-panel-radius) var(--kv-panel-radius) 0 0; }
 .keep-view-root .kv-search-panel input.kv-formula-input::placeholder {
-  font-family: var(--font-interface, system-ui);
-  font-size: inherit;
+  font: inherit;
   letter-spacing: normal;
 }
 .kv-formula-input:focus { border-bottom-color: var(--kv-accent); }

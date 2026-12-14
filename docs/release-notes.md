@@ -1,5 +1,9 @@
 # Keep View Explorer
 
+## Changes in 1.45.2
+
+- Use the same font for the filter example and typed expressions. Keep the full example where it fits and show a shorter example on narrow screens.
+
 ## Changes in 1.45.1
 
 - Match the example to the input text size and use a shorter expression on narrow screens.
