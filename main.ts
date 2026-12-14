@@ -1,5 +1,6 @@
 import type {ContentEntry, FolderNode, Page, PathExport, ResultFolder, SavedState, Settings, Snapshot, TagDraft, TagNode, ViewState} from "./lib/types";
 import type {App, SettingGroup, TAbstractFile, TFile, WorkspaceLeaf} from "obsidian";
+import type {SearchExpression} from "./lib/types";
 import {t as msg,setLanguage,getLocale} from "./lib/i18n";
 import {Plugin, ItemView, Modal, Notice, PluginSettingTab, Setting, getAllTags, getLanguage, setIcon, addIcon, MarkdownRenderer, Component, requireApiVersion} from "obsidian";
 import {CardSearch,normalizeSearch} from "./lib/card-search";
@@ -25,9 +26,7 @@ const KEEP_VIEW_ICON_SVG = `<g fill="none" stroke="currentColor" stroke-width="6
   <path d="M41 67v-6c0-6-10-10-10-20a19 19 0 0 1 38 0c0 10-10 14-10 20v6Z"/>
   <path d="M42 76h16l-3 5H45Z" fill="currentColor" stroke="none" style="fill:currentColor !important;stroke:none !important"/>
 </g>`;
-const TREE_ICON='keep-view-tree';
 const EXPORT_ICON='log-out';
-const TREE_ICON_SVG='<g fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 14v58q0 6 6 6h20M22 34h26"/><rect x="48" y="22" width="38" height="24" rx="5"/><rect x="48" y="66" width="38" height="24" rx="5"/></g>';
 
 const DEFAULT_SETTINGS: Settings = {dateProperty:'created',creationTimeZone:'',previewLengths:[50,100,150,200,400],previewMode:'markdown',confirmDelete:true,fastSearch:true,showDateGuidance:true,language:'auto'};
 
@@ -539,14 +538,38 @@ const updateNodeTag = (id: string, tag: string) => {
   render();
 };
 
+const editTextCondition = (parentId:string|null, existing?:TagNode) => {
+  searchModal?.close();
+  searchModal=new TextSearchModal(app,existing?.text || '',value=>{
+    if(!value) {
+      if(existing?.type==='text') removeNode(existing.id);
+      return;
+    }
+    const leaf:TagNode={type:'text',id:existing?.id || genId(),text:value};
+    S.limit=PAGE_SIZE;
+    updateSearchCache=true;
+    searchState.key=null;
+    if(!existing) return addNode(parentId,leaf);
+    pushUndo();
+    Object.assign(existing,leaf);
+    delete existing.tag;
+    delete existing.children;
+    syncFormulaFromTree();
+    render();
+  });
+  searchModal.open();
+};
+
 const changeType = (id: string, newType: string) => {
-  pushUndo();
   const found = findById(S.searchTree, id);
   if (!found) return;
   const node = found.node;
+  if(newType==='text') return editTextCondition(null,node);
+  pushUndo();
+  delete node.text;
   if (newType === 'tag') {
     node.type = 'tag'; node.tag = ''; delete node.children;
-  } else if (node.type === 'tag') {
+  } else if (node.type === 'tag' || node.type==='text') {
     node.type = newType; node.children = []; delete node.tag;
   } else {
     node.type = newType;
@@ -679,10 +702,11 @@ const nodeToFormula = (node: TagNode, isRoot: boolean): string => {
   if (!node) return '';
   const t = node.type;
   if (t === 'tag') return node.tag ? '#' + node.tag.replace(/^#/,'') : '';
+  if (t === 'text') return node.text ? '"'+node.text.replace(/["\\]/g,'\\$&')+'"' : '';
   if (t === 'not') {
     const child = (node.children||[])[0]; if (!child) return '';
     const inner = nodeToFormula(child, false); if (!inner) return '';
-    return 'NOT ' + (child.type==='and'||child.type==='or' ? '('+inner+')' : inner);
+    return 'NOT ' + inner;
   }
   if (t === 'and') {
     const parts = (node.children||[]).map((c)=>nodeToFormula(c,false)).filter(Boolean);
@@ -708,6 +732,15 @@ const tokenize = (str: string): Token[] => {
     if(/\s/.test(str[i])){i++;continue;}
     if(str[i]==='('){t.push({type:'LPAREN'});i++;continue;}
     if(str[i]===')'){t.push({type:'RPAREN'});i++;continue;}
+    if(str[i]==='"') {
+      const quoted=str.slice(i).match(/^"(?:[^"\\]|\\.)*"/u);
+      if(!quoted) throw new Error(msg("検索語を二重引用符で閉じてください"));
+      const value=quoted[0].slice(1,-1).replace(/\\(["\\])/g,'$1');
+      if(!value.trim()) throw new Error(msg("検索語を入力してください"));
+      t.push({type:'TEXT',value});
+      i+=quoted[0].length;
+      continue;
+    }
     if(str.slice(i,i+3).toUpperCase()==='AND'&&(!str[i+3]||/[\s(]/.test(str[i+3]))){t.push({type:'AND'});i+=3;continue;}
     if(str.slice(i,i+2).toUpperCase()==='OR' &&(!str[i+2]||/[\s(]/.test(str[i+2]))){t.push({type:'OR' });i+=2;continue;}
     if(str.slice(i,i+3).toUpperCase()==='NOT'&&(!str[i+3]||/[\s(]/.test(str[i+3]))){t.push({type:'NOT'});i+=3;continue;}
@@ -726,7 +759,7 @@ const parseFormula = (input: string): TagNode => {
   const tokens = tokenize(str);
   const result = parseOr(tokens, 0);
   if (result.pos < tokens.length) throw new Error(msg("式の形式が正しくありません"));
-  return result.node.type === 'tag'
+  return result.node.type === 'tag' || result.node.type === 'text'
     ? { type:'and', id:'root', children:[ensureId(result.node)] }
     : ensureId(result.node);
 };
@@ -737,32 +770,80 @@ const parseAnd=(t: Token[],p: number): ParsedNode=>{let{node:l,pos:p2}=parseNot(
 
 const parseNot=(t: Token[],p: number): ParsedNode=>{if(p<t.length&&t[p].type==='NOT'){const{node:c,pos:p2}=parseNot(t,p+1);return{node:{type:'not',id:genId(),children:[c]},pos:p2};}return parsePrimary(t,p);};
 
-const parsePrimary=(t: Token[],p: number): ParsedNode=>{if(p>=t.length)throw new Error(msg("式が不完全です"));if(t[p].type==='LPAREN'){const{node,pos:p2}=parseOr(t,p+1);if(p2>=t.length||t[p2].type!=='RPAREN')throw new Error(msg(") が不足しています"));return{node,pos:p2+1};}if(t[p].type==='TAG')return{node:{type:'tag',id:genId(),tag:t[p].value},pos:p+1};throw new Error(msg("予期しないトークン: {0}", [t[p].type]));};
+const parsePrimary=(tokens: Token[],pos: number): ParsedNode=>{
+  const token=tokens[pos];
+  if(!token) throw new Error(msg("式が不完全です"));
+  if(token.type==='LPAREN') {
+    const inner=parseOr(tokens,pos+1);
+    if(tokens[inner.pos]?.type!=='RPAREN') throw new Error(msg(") が不足しています"));
+    return {node:inner.node,pos:inner.pos+1};
+  }
+  if(token.type==='TAG') return {node:{type:'tag',id:genId(),tag:token.value},pos:pos+1};
+  if(token.type==='TEXT') return {node:{type:'text',id:genId(),text:token.value},pos:pos+1};
+  throw new Error(msg("予期しないトークン: {0}", [token.type]));
+};
 
 const syncTreeFromFormula = (str: string) => {
   try { S.searchTree=parseFormula(str); S.formulaError=''; }
   catch(e) { S.formulaError=errorMessage(e); }
 };
 
-const evalNode = (node: TagNode, tags: string[]): boolean => {
-  if (!node) return true;
-  const t = node.type;
-  if (t==='and') return (node.children||[]).every((c)=>evalNode(c,tags));
-  if (t==='tag') { const tag=(node.tag||'').replace(/^#/,'').toLowerCase(); return tags.some((pt)=>pt.replace(/^#/,'').toLowerCase()===tag); }
-  if (t==='not') return !(node.children||[]).some((c)=>evalNode(c,tags));
-  if (t==='or')  return (node.children||[]).some((c)=>evalNode(c,tags));
-  return true;
+const hasTextCondition = (node:TagNode):boolean =>
+  node.type==='text' || !!node.children?.some(hasTextCondition);
+
+type TextTest = (term:string)=>boolean|undefined;
+const evalNode = (node: TagNode, tags: string[], testText?:TextTest): boolean|undefined => {
+  if(node.type==='tag') {
+    const tag=(node.tag||'').replace(/^#/,'').toLowerCase();
+    return tags.some(value=>value.replace(/^#/,'').toLowerCase()===tag);
+  }
+  if(node.type==='text') return testText?.(node.text || '');
+  // A missing body is unknown even inside NOT. A sibling may still settle the group.
+  const isAnd=node.type==='and';
+  let undecided=false;
+  for(const child of node.children || []) {
+    const value=evalNode(child,tags,testText);
+    if(value===undefined) undecided=true;
+    else if(isAnd && !value) return false;
+    else if(!isAnd && value) return node.type==='or';
+  }
+  if(undecided) return undefined;
+  return node.type!=='or';
 };
 
+const readPreview=async(path:string)=>{
+  const file=app.vault.getAbstractFileByPath(path);
+  if(!isFile(file)) throw Error('Preview unavailable');
+  const read=async(cached:boolean)=>{
+    let timer:number|undefined;
+    try {
+      return await Promise.race([
+        cached?app.vault.cachedRead(file):app.vault.read(file),
+        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Preview timed out')),4000);})
+      ]);
+    } finally {clearTimeout(timer);}
+  };
+  try {
+    const raw=await read(true);
+    if(raw || !file.stat?.size) return raw;
+  } catch {
+    if(disposed) throw Error('View closed');
+  }
+  if(file.path!==path || app.vault.getAbstractFileByPath(path)!==file) throw Error('Note changed');
+  return read(false);
+};
 const getContent = (p: Page): ContentEntry => {
   const key = p.file.path + '::' + p.file.mtime;
   if (S.contentCache[key]) return S.contentCache[key];
   const entry =  ({summary:'', thumb:null, loading:true,promise:Promise.resolve()} as ContentEntry);
   S.contentCache[key] = entry;
-  const file = app.vault.getAbstractFileByPath(p.file.path);
-  entry.promise = (isFile(file) ? app.vault.cachedRead(file) : Promise.resolve('')).then((raw) => {
-    entry.summary = stripContent(raw); entry.markdown = markdownBody(raw); entry.thumb = extractThumb(raw);
-  }).catch(() => { entry.summary = msg("プレビューを読み込めませんでした"); }).finally(() => { entry.loading = false; });
+  entry.promise=readPreview(p.file.path).then(raw=>{
+    entry.markdown=markdownBody(raw);
+    entry.thumb=extractThumb(raw);
+  }).catch(()=>{
+    entry.summary=msg("プレビューを読み込めませんでした");
+    if(S.contentCache[key]===entry) delete S.contentCache[key];
+  }).finally(()=>{entry.loading=false;});
   return entry;
 };
 
@@ -1030,23 +1111,36 @@ const openFolderDropdown = (anchorEl: HTMLElement) => {
   popupEl._isFolderDropdown = true;
 };
 
+const conditionButton=(parent:HTMLElement,type:string,label?:string)=>{
+  const button=parent.createEl('button',{type:'button',cls:`kv-node-type kv-node-type-${type}`});
+  if(type==='tag' || type==='text') {
+    button.setAttribute('aria-label',label ?? (type==='tag'?msg('タグ条件の種類を変更'):msg('全文検索条件の種類を変更')));
+    setIcon(button,type==='tag'?'tag':'text-search');
+  } else button.createSpan({cls:'kv-operator-label',text:msg(type.toUpperCase())});
+  return button;
+};
+
+const renderConditionChoices = (menu:HTMLElement, choose:(type:string)=>void, currentType?:string, isRoot=false) => {
+  for(const type of ['tag','and','or','not','text']) {
+    if(type===currentType || (isRoot && (type==='tag' || type==='text'))) continue;
+    const parent=type==='text'?menu.createDiv({cls:'kv-condition-extras'}):menu;
+    let label:string|undefined;
+    if(type==='tag') label=currentType?msg('タグに変更'):msg('タグ条件を追加');
+    if(type==='text') label=currentType?msg('全文検索に変更'):msg('全文検索の条件を追加');
+    const button=conditionButton(parent,type,label);
+    button.onclick=event=>{event.stopPropagation();choose(type);};
+  }
+};
+
 const openTypePopup = (anchorEl: HTMLElement, nodeId: string|null, currentType: string, isRoot: boolean) => {
-  openPopup(anchorEl, (popup) => {
+  const menu=openPopup(anchorEl, (popup) => {
     popup.classList.add('kv-type-popup');
-    [{type:'tag',label:'TAG',cls:'kv-node-type-tag'},{type:'and',label:'AND',cls:'kv-node-type-and'},
-     {type:'or',label:'OR',cls:'kv-node-type-or'},{type:'not',label:'NOT',cls:'kv-node-type-not'}]
-    .forEach(({type,label,cls}) => {
-      if (type===currentType) return;
-      if (isRoot && type==='tag') return;
-      popup.createSpan({cls:`kv-node-type ${cls}`,text:msg(label)})
-        .onclick = (e) => {
-          e.stopPropagation();
-          closePopup();
-          if (isRoot) changeType(S.searchTree.id, type);
-          else changeType(nodeId!, type);
-        };
-    });
-  });
+    renderConditionChoices(popup,type=>{
+      closePopup();
+      changeType(nodeId ?? S.searchTree.id,type);
+    },currentType,isRoot);
+  },{minWidth:'0px'});
+  menu.querySelector('button')?.focus({preventScroll:true});
 };
 
 // zones: { lineEl, parentId, index, isRootLevel }
@@ -1083,7 +1177,7 @@ const setupDragHandle = (handleEl: HTMLElement, nodeId: string) => {
     if (!srcFound) return;
 
     const ghost = document.body.createDiv({cls:'kv-drag-ghost'});
-    ghost.textContent = srcFound.node.type==='tag' ? ('#'+(srcFound.node.tag||'?')) : msg(srcFound.node.type.toUpperCase());
+    ghost.textContent = srcFound.node.type==='tag' ? ('#'+(srcFound.node.tag||'?')) : srcFound.node.text || msg(srcFound.node.type.toUpperCase());
     document.body.appendChild(ghost);
 
     const upd = (cx: number,cy: number) => { ghost.style.left=(cx+12)+'px'; ghost.style.top=(cy-10)+'px'; };
@@ -1100,7 +1194,7 @@ const setupDragHandle = (handleEl: HTMLElement, nodeId: string) => {
     const onUp = (e: PointerEvent) => {
       dragCleanup?.();
       dragCleanup = null;
-      if (e.type !== 'pointerup') return;
+      if (e.type !== 'pointerup' || Math.abs(e.clientY-startY)<5) return;
       const zone = getNearestZone(e.clientY);
       if (!zone) return;
 
@@ -1111,6 +1205,7 @@ const setupDragHandle = (handleEl: HTMLElement, nodeId: string) => {
         moveNode(nodeId, zone.parentId, zone.index);
       }
     };
+    const startY=e.clientY;
     dragCleanup = () => {
       ghost.remove(); clearHighlight(); row.classList.remove('is-dragging');
       handleEl.removeEventListener('pointermove', onMove); handleEl.removeEventListener('pointerup', onUp); handleEl.removeEventListener('pointercancel', onUp);handleEl.removeEventListener('lostpointercapture',onUp);
@@ -1125,6 +1220,7 @@ const setupDragHandle = (handleEl: HTMLElement, nodeId: string) => {
 
 window.addEventListener?.('blur',()=>{dragCleanup?.();dragCleanup=null;container.querySelectorAll('.kv-scroll-rail.is-dragging').forEach((el)=>el.dispatchEvent(new window.Event('pointercancel')));},{signal:lifetime.signal});
 
+let closeAddMenu:(()=>void)|null=null;
 const renderAddBtn = (container: HTMLElement, parentId: string|null, parentType: string) => {
   const addRow = container.createDiv({cls:'kv-add-row'});
   const indCls = parentType ? `kv-add-indicator-${parentType}` : 'kv-add-indicator-root';
@@ -1134,23 +1230,35 @@ const renderAddBtn = (container: HTMLElement, parentId: string|null, parentType:
   addBtn.createSpan({text:msg('追加')});
   if(parentType==='not') addBtn.setAttribute('aria-label',msg('NOTの対象を追加'));
 
-  let menuEl: HTMLElement|null = null;
+  addBtn.setAttribute('aria-expanded','false');
   addBtn.onclick = (e) => {
     e.stopPropagation();
-    if (menuEl) { menuEl.remove(); menuEl=null; return; }
-    menuEl = addRow.createDiv({cls:'kv-node-add-menu'});
-    [{type:'tag',label:'TAG',cls:'kv-node-type-tag'},{type:'and',label:'AND',cls:'kv-node-type-and'},
-     {type:'or',label:'OR',cls:'kv-node-type-or'},{type:'not',label:'NOT',cls:'kv-node-type-not'}]
-    .forEach(({type,label,cls}) => {
-      menuEl!.createSpan({cls:`kv-node-type ${cls}`,text:label})
-        .onclick = (e) => {
-          e.stopPropagation();
-          const n =  ({type, id:genId()} as TagNode);
-          if (type==='tag') n.tag=''; else n.children=[];
-          addNode(parentId, n);
-        };
+    const expanded=addBtn.getAttribute('aria-expanded')==='true';
+    closeAddMenu?.();
+    if(expanded) return;
+    closePopup();
+    const menu=addRow.createDiv({cls:'kv-node-add-menu'});
+    addBtn.setAttribute('aria-expanded','true');
+    const ctrl=new AbortController();
+    const close=()=>{
+      ctrl.abort();
+      menu.remove();
+      addBtn.setAttribute('aria-expanded','false');
+      closeAddMenu=null;
+    };
+    closeAddMenu=close;
+    renderConditionChoices(menu,type=>{
+      close();
+      if(type==='text') return editTextCondition(parentId);
+      addNode(parentId,type==='tag'?{type,id:genId(),tag:''}:{type,id:genId(),children:[]});
     });
-    setTimeout(()=>{ document.addEventListener('click',function h(){if(menuEl){menuEl.remove();menuEl=null;}document.removeEventListener('click',h);}, {signal:lifetime.signal}); },0);
+    document.addEventListener('click',event=>{
+      if(event.target instanceof window.Node && !addRow.contains(event.target)) close();
+    },{capture:true,signal:ctrl.signal});
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape') {close();addBtn.focus();}
+    },{signal:ctrl.signal});
+    if(e.detail===0) menu.querySelector('button')?.focus();
   };
 };
 
@@ -1162,14 +1270,15 @@ const renderTreeNode = (container: HTMLElement, node: TagNode, parentId: string|
   const row = nodeEl.createDiv({cls:'kv-node-row'});
 
   const nodeId = node.id;
-  const handle = row.createSpan({cls:'kv-drag-handle', text:'⠿'});
+  const handle = row.createSpan({cls:'kv-drag-handle'});
+  setIcon(handle,'grip-vertical');
   setupDragHandle(handle, nodeId);
 
-  const badge = row.createSpan({cls:`kv-node-type kv-node-type-${node.type}`, text:msg(node.type.toUpperCase())});
+  const badge=conditionButton(row,node.type);
   badge.onclick = (e) => { e.stopPropagation(); openTypePopup(badge, nodeId, node.type, false); };
 
   if (node.type === 'tag') {
-    const tagBtn = row.createDiv({
+    const tagBtn = row.createEl('button',{type:'button',
       cls: 'kv-tag-selected' + (!node.tag ? ' is-empty' : ''),
       text: node.tag ? '#'+node.tag : msg("タグを選択"),
     });
@@ -1179,10 +1288,18 @@ const renderTreeNode = (container: HTMLElement, node: TagNode, parentId: string|
     };
   }
 
-  row.createEl('button', {cls:'kv-node-btn is-remove', text:'✕'})
-    .onclick = () => removeNode(nodeId);
+  if(node.type==='text') {
+    const textBtn=row.createEl('button',{type:'button',cls:'kv-tag-selected',text:node.text});
+    textBtn.title=node.text || '';
+    textBtn.onclick=()=>editTextCondition(parentId,node);
+  }
 
-  if (node.type !== 'tag') {
+  const remove=row.createEl('button',{type:'button',cls:'kv-node-btn is-remove'});
+  remove.setAttribute('aria-label',msg("条件を削除"));
+  setIcon(remove,'x');
+  remove.onclick=()=>removeNode(nodeId);
+
+  if (node.children) {
     const children = node.children || [];
     const isNot = node.type === 'not';
 
@@ -1208,7 +1325,7 @@ const renderRootTree = (container: HTMLElement) => {
 
   // ルートバッジ（左端固定・シンプルに）
   const rootRow = container.createDiv({cls:'kv-node-row kv-root-node-row'});
-  const rootBadge = rootRow.createSpan({cls:`kv-node-type kv-node-type-${S.searchTree.type}`, text:msg(S.searchTree.type.toUpperCase())});
+  const rootBadge=conditionButton(rootRow,S.searchTree.type);
   rootBadge.onclick = (e) => { e.stopPropagation(); openTypePopup(rootBadge, null, S.searchTree.type, true); };
 
   // ルート直下ノード（左端から始まる）
@@ -1250,11 +1367,21 @@ let previewMeasureContext: CanvasRenderingContext2D|null|undefined;
 const fitPreviewLabels=()=>{
   previewMeasureContext??=window.createEl('canvas').getContext('2d');
   if(!previewMeasureContext) return;
-  for(const select of container.querySelectorAll<HTMLSelectElement>('.kv-preview-select')) {
+  const field=container.querySelector<HTMLInputElement>('.kv-formula-input');
+  if(field && field.clientWidth) {
+    const style=window.getComputedStyle(field),example=window.getComputedStyle(field,'::placeholder');
+    const available=field.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-3;
+    previewMeasureContext.font=example.fontWeight+' 13px '+example.fontFamily;
+    const required=previewMeasureContext.measureText(field.placeholder).width;
+    const size=Math.min(13,Math.max(10,Math.floor(130*available/Math.max(1,required))/10));
+    field.style.setProperty('--kv-example-size',size+'px');
+  }
+  for(const select of container.querySelectorAll<HTMLSelectElement>('.kv-primary-tools select')) {
     const style=window.getComputedStyle(select),context=previewMeasureContext;
     context.font='12px '+style.fontFamily;
     const available=select.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
-    const required=context.measureText(select.selectedOptions[0].textContent || '').width;
+    const labels=select.classList.contains('kv-density-select')?[...select.options]:[...select.selectedOptions];
+    const required=Math.max(1,...labels.map(option=>context.measureText(option.textContent || '').width));
     select.style.fontSize=Math.min(12,Math.max(9,Math.floor(12*available/Math.max(1,required))))+'px';
   }
 };
@@ -1270,7 +1397,6 @@ const buildMasonry = (container: HTMLElement, pages: Page[]) => {
   let stopped=false;
 
   const addCard = (p: Page) => {
-    const content = getContent(p);
     const tags = (p.file.tags||[]).map((t)=>String(t));
 
     const card = masonry.createDiv({cls:'kv-card'});
@@ -1296,6 +1422,7 @@ const buildMasonry = (container: HTMLElement, pages: Page[]) => {
     const cancelPress=()=>{if(pressTimer!==null) clearTimeout(pressTimer);pressTimer=null;};
     card.onpointerdown=(event)=>{
       cancelOpen();textSelectionAtDown=!!hasTextSelection();
+      if(event.button===2) {cancelPress();pressOrigin=null;suppressClick=false;lastTap=null;return;}
       if(event.button!==0 || (event.target instanceof window.Element && event.target.closest('a,button,input,textarea,select'))) return;
       if(scrollbarTarget(event)) {cancelPress();return;}
       if(container.classList.contains('kv-page-scrolling')) return;
@@ -1304,7 +1431,15 @@ const buildMasonry = (container: HTMLElement, pages: Page[]) => {
     };
     card.onpointermove=(event)=>{if(pressOrigin && Math.hypot(event.clientX-pressOrigin.x,event.clientY-pressOrigin.y)>8) {cancelPress();cancelOpen();suppressClick=true;}};
     card.onpointerup=()=>{cancelPress();pressOrigin=null;};card.onpointercancel=()=>{cancelPress();cancelOpen();suppressClick=true;};card.onpointerleave=cancelPress;
-    card.oncontextmenu=(event)=>{if(textSelectionAtDown && hasTextSelection()){cancelPress();cancelOpen();return;}event.preventDefault();cancelPress();cancelOpen();if(hasTextSelection()) window.getSelection()?.removeAllRanges();if(!suppressClick && !scrollbarTarget(event)) toggleSelection(p.file.path);suppressClick=true;};
+    card.oncontextmenu=(event)=>{
+      cancelPress();cancelOpen();
+      if(textSelectionAtDown && hasTextSelection()) return;
+      event.preventDefault();
+      if(suppressClick || scrollbarTarget(event)) return;
+      if(hasTextSelection()) window.getSelection()?.removeAllRanges();
+      toggleSelection(p.file.path);
+      suppressClick=event.button!==2 || ('pointerType' in event && event.pointerType==='touch');
+    };
     card.onkeydown = (event)=>{
       if(event.target!==card) return;
       if(event.key===' ') {event.preventDefault();toggleSelection(p.file.path);}
@@ -1338,19 +1473,20 @@ const buildMasonry = (container: HTMLElement, pages: Page[]) => {
     };
     card.ondblclick=selectText;
 
-    const updateThumb=()=>{if (content.thumb && settings.previewMode==='source' && !card.querySelector('.kv-card-thumb')) {
+    const updateThumb=(content:ContentEntry)=>{if (content.thumb && settings.previewMode==='source' && !card.querySelector('.kv-card-thumb')) {
       const target = app.metadataCache.getFirstLinkpathDest(content.thumb, p.file.path);
       const src = target && /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(target.path) ? app.vault.getResourcePath(target) : null;
       const img = card.createEl('img', {cls:'kv-card-thumb'});
-      if (src) img.src = src; else img.remove();
+      if (!src) {img.remove();return;}
+      img.src=src;
       img.onerror = () => img.remove();
       card.prepend(img);
     }};
-    updateThumb();
 
     const body = card.createDiv({cls:'kv-card-body'});
     body.createDiv({cls:'kv-card-title', text:p.file.name});
     if (S.density !== 'compact') {
+      const content=getContent(p);
       const wrap=body.createDiv({cls:'kv-preview-wrap'});
       const preview= (wrap.createDiv({cls:'kv-card-preview'}) as HTMLDivElement & {_syncScrollbar?:()=>void});
       preview.id='kv-preview-'+genId();
@@ -1401,15 +1537,22 @@ const buildMasonry = (container: HTMLElement, pages: Page[]) => {
       preview.tabIndex=0;preview.setAttribute('aria-label',msg("ノート本文プレビュー"));
       const updatePreview=()=>{
         if(stopped) return;
-        updateThumb();
-        const text=markdownBody(content.markdown ?? content.summary);preview.empty();
+        updateThumb(content);
+        const text=content.markdown ?? content.summary;preview.empty();
         if(settings.previewMode==='source') {preview.textContent=text;preview.classList.add('is-source');}
         else if(text) {
           preview.classList.add('markdown-rendered');
           const component=new Component();component.load();components.push(component);
+          let placeholder:HTMLElement|undefined;
+          const fallback=()=>{
+            if(stopped || preview.textContent?.trim() || preview.querySelector('img,video,audio,canvas,svg,iframe,.internal-embed,hr,input')) return;
+            placeholder=preview.createSpan({text:stripContent(text) || text});
+            requestLayout();
+          };
+          const timer=setTimeout(fallback,750);
           Promise.resolve().then(()=>{if(!stopped) return MarkdownRenderer.render(app,text,preview,p.file.path,component);})
-            .catch(()=>{if(!stopped) preview.textContent=text;})
-            .finally(()=>{if(stopped) component.unload();else requestLayout();});
+            .then(()=>{placeholder?.remove();fallback();},fallback)
+            .finally(()=>{clearTimeout(timer);if(!stopped) requestLayout();});
         }
         requestLayout();
       };
@@ -1469,52 +1612,92 @@ const buildMasonry = (container: HTMLElement, pages: Page[]) => {
 };
 
 const dateValue = (page: Page,field: string) => field==='mtime'?page.file.mtime:(page.file.property??page.file.ctime);
+const compareTitles=new Intl.Collator(undefined,{sensitivity:'base'}).compare;
 
 const sortArr = (arr: Page[]) => {
   const dir = S.sortOrder==='asc' ? 1 : -1;
   if (S.sortField === 'name') {
-    return [...arr].sort((a,b) => dir * a.file.name.localeCompare(b.file.name, undefined, {sensitivity:'base'}));
+    return [...arr].sort((a,b) => dir * compareTitles(a.file.name,b.file.name));
   }
   return [...arr].sort((a,b) => {
     const first=dateValue(a,S.sortField), second=dateValue(b,S.sortField);
-    return dir*(toMs(first)-toMs(second)) || a.file.path.localeCompare(b.file.path);
+    return dir*(first-second) || a.file.path.localeCompare(b.file.path);
   });
 };
 
 const candidatePages = () => {
   let pages = getPages();
-  if (S.folderFilters.length) pages = pages.filter((p)=>S.folderFilters.includes(p.file.folder));
-  if (S.searchTree.children!.length) pages = pages.filter((p)=>evalNode(S.searchTree,p.file.tags));
+  if (S.folderFilters.length) {
+    const folders=new Set(S.folderFilters);
+    pages=pages.filter(p=>folders.has(p.file.folder));
+  }
   if (S.dateFrom || S.dateTo) {
     const from = S.dateFrom ? new Date(S.dateFrom+'T00:00:00').getTime() : -Infinity;
     const to = S.dateTo ? new Date(S.dateTo+'T23:59:59.999').getTime() : Infinity;
     pages = pages.filter((p)=>{const date=dateValue(p,S.dateField);return date>=from && date<=to;});
   }
   if (S.noTagOnly) pages = pages.filter((p)=>!p.file.tags.length);
+  if (S.searchTree.children!.length) pages = pages.filter((p)=>evalNode(S.searchTree,p.file.tags)!==false);
   return pages;
 };
-const filteredPages = () => sortArr(candidatePages().filter((page)=>!S.textQuery || searchState.matches.has(page.file.path)));
+const filteredPages = (ordered=sortArr(candidatePages()),fullText=!!S.textQuery || hasTextCondition(S.searchTree)) => {
+  if(!fullText) return ordered;
+  return ordered.filter(page=>searchState.matches.has(page.file.path));
+};
 
-const topFolder=(path: string)=>path.includes('/')?path.split('/')[0]:'';
+const mixedSearch = (pages:Page[],globalQuery:string):SearchExpression => {
+  const tree=deepClone(S.searchTree);
+  const tags=new Map(pages.map(page=>[page.file.path,page.file.tags]));
+  const terms=new Map<string,string>();
+  return {
+    key:JSON.stringify([globalQuery,tree]),
+    context:path=>JSON.stringify(tags.get(path)),
+    test(file,body) {
+      const title=normalizeSearch(file.basename);
+      const includes=(term:string)=>title.includes(term) || body?.includes(term);
+      const globalMatch=globalQuery?includes(globalQuery):true;
+      if(globalMatch===false) return false;
+      const result=evalNode(tree,tags.get(file.path) || [],term=>{
+        let normalized=terms.get(term);
+        if(normalized===undefined) {
+          normalized=normalizeSearch(term);
+          terms.set(term,normalized);
+        }
+        return includes(normalized);
+      });
+      return result===false?false:globalMatch && result;
+    }
+  };
+};
 
-const ensureSearch=()=>{
-  const query=normalizeSearch(S.textQuery.trim());
-  if(query && (document.hidden || container.clientWidth===0 || container.isConnected===false)) {
+const topFolder=(path:string)=>path.substring(0,path.indexOf('/'));
+
+const ensureSearch=(candidates:Page[],mixed:boolean)=>{
+  const globalQuery=normalizeSearch(S.textQuery.trim());
+  if(!globalQuery && !mixed) {
+    if(searchState.key!=='' || !searchState.ready) {
+      cardSearch.clear();
+      searchState={key:'',ready:true,matches:new Set(),errors:[]};
+    }
+    updateSearchCache=false;
+    return;
+  }
+  if(document.hidden || container.clientWidth===0 || container.isConnected===false) {
     cardSearch.cancel();
     searchState={key:null,ready:false,matches:new Set(),errors:[],waiting:true};
     pendingRefresh=true;forceRefresh=true;return;
   }
-  const ordered=sortArr(candidatePages());
-  if(S.groupByFolder) ordered.sort((a,b)=>{
+  // Group reads for progressive display without changing the sort order used by export.
+  const ordered=S.groupByFolder?[...candidates].sort((a,b)=>{
     const left=topFolder(a.file.path),right=topFolder(b.file.path);
     return left===right?0:!left?1:!right?-1:left.localeCompare(right);
-  });
-  const files=query?ordered.map((page)=>app.vault.getAbstractFileByPath(page.file.path)).filter(isFile):[];
-  const key=JSON.stringify([query,S.groupByFolder,files.map((file)=>[file.path,file.stat.mtime,file.stat.size])]);
+  }):candidates;
+  const query=mixed?mixedSearch(ordered,globalQuery):globalQuery;
+  const files=ordered.map(page=>app.vault.getAbstractFileByPath(page.file.path)).filter(isFile);
+  const key=JSON.stringify([typeof query==='string'?query:[query.key,revision],S.groupByFolder,files.map((file)=>[file.path,file.stat.mtime,file.stat.size])]);
   if(searchState.key===key) return;
   cardSearch.cancel();
-  const run=searchState= ({key,ready:!query,matches:new Set(),errors:[],files:new Set(files.map((file)=>file.path)),completed:0,total:files.length,slow:false} as SearchState);
-  if(!query) {cardSearch.clear();return;}
+  const run=searchState= ({key,ready:false,matches:new Set(),errors:[],files:new Set(files.map((file)=>file.path)),completed:0,total:files.length,slow:false} as SearchState);
   const updateProgress=()=>{
     if(disposed || searchState!==run || run.ready) return;
     const status=container.querySelector('.kv-search-status');
@@ -1566,14 +1749,11 @@ const trimContentCache=(visible: Page[])=>{
     if(!activeKeys.has(key) && !S.contentCache[key].loading) {delete S.contentCache[key];excess--;}
   }
 };
-const treeFolderPaths = () => {
-
-  const collect=(node: ResultFolder): string[]=>[...node.children.values()].flatMap((child)=>[child.path,...collect(child)]);
-  return collect(resultFolderTree(filteredPages()));
-};
-const updateTreeAction = () => {
+const treeFolderPaths = (tree:ResultFolder):string[] =>
+  [...tree.children.values()].flatMap(child=>[child.path,...treeFolderPaths(child)]);
+const updateTreeAction = (tree:ResultFolder|null) => {
   const button=container.querySelector<HTMLButtonElement>('.kv-collapse-all');if(!button) return;
-  const paths=treeFolderPaths(),open=paths.some((path)=>S.resultTreeOpen[path]===true);
+  const paths=tree?treeFolderPaths(tree):[],open=paths.some((path)=>S.resultTreeOpen[path]===true);
   button.empty();setIcon(button,open?'chevrons-down-up':'chevrons-up-down');
   button.setAttribute('aria-label',msg(open?'すべて折りたたむ':'すべて展開'));button.disabled=!paths.length;
 };
@@ -1585,11 +1765,11 @@ const renderCards = (bodyEl: CardBody, pages: Page[], appendGroups: boolean=fals
     layouts.clear(); bodyEl.empty();bodyEl._treeGroups=new Set();
   }
   const visible= ([] as Page[]);
+  const tree=S.groupByFolder && pages.length?resultFolderTree(pages):null;
 
   const showCards=(parent: HTMLElement,items: Page[])=>{visible.push(...items);return buildMasonry(parent,items);};
   if (!pages.length) bodyEl.createDiv({cls:'kv-empty',text:msg("該当するメモが見つかりません")});
-  else if (S.groupByFolder) {
-    const tree=resultFolderTree(pages);
+  else if (tree) {
     const nodes=[...tree.children.values()];
     const redraw=()=>renderCards(bodyEl,filteredPages());
 
@@ -1645,13 +1825,19 @@ const renderCards = (bodyEl: CardBody, pages: Page[], appendGroups: boolean=fals
       const expand=()=>{if(selectionBusy) return;animateDisclosure(arrow,!arrow.classList.contains('is-open'),(value)=>{S.resultTreeOpen[key]=value;redraw();});};
       arrow.onclick=(event)=>{event.stopPropagation();if(suppress) {suppress=false;return;}expand();};
       toggle.onpointerdown=(event)=>{
+        if(event.button===2) {cancel();origin=null;suppress=false;return;}
         if(event.button!==0 || (event.target instanceof window.Element && event.target.closest('.kv-result-folder > span:first-child'))) return;
         suppress=false;origin={x:event.clientX,y:event.clientY};
         press=setTimeout(()=>{press=null;if(toggle.isConnected){suppress=true;toggleFolderSelection(node.path);}},500);
       };
       toggle.onpointermove=(event)=>{if(origin && Math.hypot(event.clientX-origin.x,event.clientY-origin.y)>8) cancel();};
       toggle.onpointerup=cancel;toggle.onpointercancel=cancel;toggle.onpointerleave=cancel;
-      toggle.oncontextmenu=(event)=>{event.preventDefault();cancel();if(!suppress) toggleFolderSelection(node.path);suppress=true;};
+      toggle.oncontextmenu=(event)=>{
+        event.preventDefault();cancel();
+        if(suppress) return;
+        toggleFolderSelection(node.path);
+        suppress=event.button!==2 || ('pointerType' in event && event.pointerType==='touch');
+      };
       toggle.onclick=(event)=>{if(suppress){suppress=false;return;}if(selectionMode || event.ctrlKey || event.metaKey) toggleFolderSelection(node.path);else expand();};
       if(!open) return;
       const content=branch.createDiv({cls:'kv-result-children'});
@@ -1666,16 +1852,15 @@ const renderCards = (bodyEl: CardBody, pages: Page[], appendGroups: boolean=fals
     updateSelection();
   } else bodyEl._appendCards=showCards(bodyEl,pages.slice(0,S.limit)).append;
   trimContentCache(visible);
-  updateTreeAction();
+  updateTreeAction(tree);
   finishScroll();
 };
 
 // Leave the existing cards mounted while reading and appending the next batch.
 
-const appendMore=async(button: HTMLButtonElement,pages: Page[],limit: number,append: (pages:Page[])=>void,setLimit: (value:number)=>void)=>{
+const appendMore=(button: HTMLButtonElement,pages: Page[],limit: number,append: (pages:Page[])=>void,setLimit: (value:number)=>void)=>{
   button.disabled=true;
   const next=pages.slice(limit,limit+PAGE_SIZE);
-  await Promise.all(next.map(getContent).filter((entry)=>entry.loading).map((entry)=>entry.promise));
   if(disposed || !button.isConnected) return;
   append(next);setLimit(limit+next.length);
   button.blur();
@@ -1722,6 +1907,7 @@ const preserveScroll = (element: HTMLElement) => {
 
 const render = () => {
   if (disposed) return;
+  closeAddMenu?.();
   const finishScroll=preserveScroll(container);
   dragCleanup?.(); dragCleanup=null;
   refreshTagCache();
@@ -1757,13 +1943,22 @@ const render = () => {
 
   row1.createDiv({cls:'kv-sep'});
 
-  const density=row1.createEl('select',{cls:'kv-input kv-density-select'});
+  const picker=(name:string)=>{
+    const field=row1.createSpan({cls:'kv-picker kv-'+name+'-picker'});
+    const select=field.createEl('select',{cls:'kv-input kv-'+name+'-select'});
+    const arrow=field.createSpan({cls:'kv-picker-arrow'});
+    arrow.setAttribute('aria-hidden','true');
+    setIcon(arrow,'chevron-down');
+    return select;
+  };
+  const density=picker('density');
   density.setAttribute('aria-label',msg("表示密度"));
   for(const [value,text] of [['compact',msg("密")],['normal',msg("標準")],['wide',msg("広")],['single',msg("縦一列")]]) density.createEl('option',{value,text});
   density.value=S.density;
   density.onchange=()=>{pushUndo();S.density=density.value;render();};
 
-  const pvSel = row1.createEl('select', {cls:'kv-input kv-preview-select'});
+  const pvSel=picker('preview');
+  pvSel.disabled=S.density==='compact';
   pvSel.setAttribute('aria-label',msg("プレビュー文字数"));
   const pvOptions = previewLengths(settings.previewLengths) || DEFAULT_SETTINGS.previewLengths;
   // S.previewCharsに最も近いオプションを選択
@@ -1786,10 +1981,10 @@ const render = () => {
   folderBtn.onclick = (e) => { e.stopPropagation(); openFolderDropdown(folderBtn); };
   if (_activePopup?._isFolderDropdown) { _activePopup._anchor=folderBtn; _activePopup._reposition?.(); }
 
-  const treeButton=iconButton(row1,TREE_ICON,msg("ツリー表示"),S.groupByFolder);
+  const treeButton=iconButton(row1,'folder-tree',msg("ツリー表示"),S.groupByFolder);
   treeButton.setAttribute('aria-pressed',String(S.groupByFolder));
   treeButton.onclick=()=>{pushUndo();S.groupByFolder=!S.groupByFolder;render();};
-  const searchButton=iconButton(row2,'search',msg("全文検索"),!!S.textQuery);
+  const searchButton=iconButton(row2,'text-search',msg("全文検索"),!!S.textQuery);
   searchButton.title=S.textQuery?msg("全文検索: {0}", [S.textQuery]):msg("全文検索");
   searchButton.onclick=()=>{
     searchModal?.close();
@@ -1805,13 +2000,16 @@ const render = () => {
   if(S.groupByFolder) {
     const collapse=iconButton(actions,'chevrons-down-up',msg("すべて折りたたむ"));collapse.classList.add('kv-collapse-all');
     collapse.onclick=()=>{
-      const paths=treeFolderPaths(),open=paths.some((path)=>S.resultTreeOpen[path]===true);
-      const pages=filteredPages();deferTreeCards=!open && pages.length>120;
+      const pages=filteredPages();
+      const paths=treeFolderPaths(resultFolderTree(pages)),open=paths.some((path)=>S.resultTreeOpen[path]===true);
+      deferTreeCards=!open && pages.length>120;
       S.resultTreeOpen=open?{}:Object.fromEntries(paths.map((path)=>[path,true]));renderCards(bodyEl,pages);
     };
   }
-  actions.classList.toggle('has-search',!!S.textQuery);
-  const statusSlot=S.textQuery?actions.createDiv({cls:'kv-search-status-slot'}):null;
+  const mixed=hasTextCondition(S.searchTree);
+  const fullText=!!S.textQuery.trim() || mixed;
+  actions.classList.toggle('has-search',fullText);
+  const statusSlot=fullText?actions.createDiv({cls:'kv-search-status-slot'}):null;
   const outputActions=actions.createDiv({cls:'kv-output-actions'});
   const counter = outputActions.createSpan({cls:'kv-counter', text:''});
   const exportButton = iconButton(outputActions,EXPORT_ICON,msg("パス出力"));
@@ -1829,8 +2027,11 @@ const render = () => {
   iconButton(selectionBar,'x',msg("選択モードを解除")).onclick=exitSelection;
   selectionBar.createSpan({cls:'kv-selection-count'});
   const selectionActions=selectionBar.createDiv({cls:'kv-selection-actions'});
-  selectionActions.createEl('button',{cls:'kv-btn kv-selection-edit',text:msg("タグを編集")}).onclick=editSelectionTags;
-  const move=selectionActions.createEl('button',{cls:'kv-btn kv-selection-move',text:msg("フォルダを移動")});
+  const edit=iconButton(selectionActions,'tags',msg("タグを編集"));
+  edit.classList.add('kv-selection-edit');
+  edit.onclick=editSelectionTags;
+  const move=iconButton(selectionActions,'folder-input',msg("フォルダを移動"));
+  move.classList.add('kv-selection-move');
   move.onclick=()=>openMoveDropdown(move);
   selectionActions.createEl('button',{cls:'kv-btn kv-selection-confirm',text:msg("決定")}).onclick=confirmSelection;
   const deleteButton=iconButton(selectionBar,'trash-2',msg("ノートを削除"));deleteButton.classList.add('kv-selection-delete');deleteButton.onclick=deleteSelection;
@@ -1895,7 +2096,7 @@ const render = () => {
   const formulaInput = panel.createEl('input', {
     cls: 'kv-formula-input'+(S.formulaError?' is-error':''),
     type: 'text',
-    placeholder: msg("例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)"),
+    placeholder: msg('例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)'),
   });
   formulaInput.value = focused ? draft! : S.formula;
   if (focused && selection) { formulaInput.focus(); formulaInput.setSelectionRange(selection[0],selection[1]); }
@@ -1938,12 +2139,17 @@ const render = () => {
     const val  = formulaInput.value;
     const pos  = formulaInput.selectionStart!;
     const before = val.slice(0, pos);
+    if((before.match(/\\.|"/g) || []).filter(token=>token==='"').length%2) {closePopup();return;}
     const match = before.match(/#([\w\u3000-\u9fff\u30a0-\u30ff\u3040-\u309f\-/]*)$/);
     if (!match) { closePopup(); return; }
     openSuggest(match[1], formulaInput);
   });
 
-  formulaInput.addEventListener('blur', () => setTimeout(closePopup, 150));
+  formulaInput.addEventListener('blur', () => {
+    const suggestions=_activePopup;
+    if(suggestions?._anchor!==formulaInput) return;
+    setTimeout(()=>{if(_activePopup===suggestions) closePopup();},150);
+  });
 
   // ツリーエリア
   const treeArea = panel.createDiv({cls:'kv-tree-area'});
@@ -1957,11 +2163,12 @@ const render = () => {
   }
 
   /* ===== クエリ実行 ===== */
-  ensureSearch();
-  const pages = filteredPages();
-  const searching=!!S.textQuery && !searchState.ready;
+  const candidates=sortArr(candidatePages());
+  ensureSearch(candidates,mixed);
+  const pages=filteredPages(candidates,fullText);
+  const searching=fullText && !searchState.ready;
   counter.textContent = searching?'':msg("{0} 件", [pages.length]);
-  exportButton.disabled = !!S.formulaError || searching || (!!S.textQuery && searchState.errors.length>0);
+  exportButton.disabled = !!S.formulaError || searching || (fullText && searchState.errors.length>0);
   if (S.dateField==='property' || S.sortField==='property') {
     const missing = getPages().filter((page)=>page.file.property===null).length;
     counter.title = msg("{0}: Vault 全体で {1} 件が未設定または無効。並び替えと期間指定にはファイル作成日時を使います。", [settings.dateProperty, missing]);
@@ -1985,7 +2192,7 @@ const render = () => {
     }
     return true;
   };
-  const paintResults=async()=>{
+  const paintResults=(initialPages?:Page[])=>{
     if(!canPaint()) return;
     if(painting) {again=true;return;}
     painting=true;
@@ -1993,28 +2200,27 @@ const render = () => {
       do {
         again=false;
         if(!canPaint()) return;
-        const current=filteredPages();
-        if(S.textQuery && !S.groupByFolder) {
+        const current=initialPages ?? filteredPages(candidates,fullText);
+        initialPages=undefined;
+        if(fullText && !S.groupByFolder) {
           const next=current.slice(shown,S.limit);
-          await Promise.all(next.map(getContent).filter((entry)=>entry.loading).map((entry)=>entry.promise));
-          if(!canPaint()) return;
           if(next.length) {
             if(!bodyEl._appendCards) bodyEl._appendCards=buildMasonry(bodyEl,[]).append;
             bodyEl._appendCards(next);shown+=next.length;
             trimContentCache(current.slice(0,S.limit));
             updateSelection();
           }
-        } else if(current.length!==shown || (!S.textQuery && !treeStarted)) {
+        } else if(current.length!==shown || (!fullText && !treeStarted)) {
           renderCards(bodyEl,current,treeStarted && S.groupByFolder);shown=current.length;treeStarted=true;
         }
         if(!canPaint()) return;
-        const pending=!!S.textQuery && !run.ready;
+        const pending=fullText && !run.ready;
         counter.textContent=pending?'':msg("{0} 件", [current.length]);
-        exportButton.disabled=!!S.formulaError || pending || (!!S.textQuery && run.errors.length>0);
+        exportButton.disabled=!!S.formulaError || pending || (fullText && run.errors.length>0);
         if(!pending) {
           status?.remove();status=null;
           if(!current.length && !bodyEl.querySelector('.kv-empty')) renderCards(bodyEl,[]);
-          if(S.textQuery && run.errors.length && !bodyEl.querySelector('.kv-search-error')) bodyEl.createDiv({cls:'kv-search-error',text:msg("{0} 件を読み込めませんでした。全文検索を開き直して検索すると再試行します。", [run.errors.length])});
+          if(fullText && run.errors.length && !bodyEl.querySelector('.kv-search-error')) bodyEl.createDiv({cls:'kv-search-error',text:msg("{0} 件を読み込めませんでした。全文検索を開き直して検索すると再試行します。", [run.errors.length])});
           if(!pagWrap.hasChildNodes()) {
             if(!S.groupByFolder && current.length>S.limit) {
               const more=pagWrap.createEl('button',{cls:'kv-load-more-btn',text:msg("さらに表示 (残り {0} 件)", [current.length-S.limit])});
@@ -2032,7 +2238,7 @@ const render = () => {
     if(paintTimer!==null) return;
     paintTimer=setTimeout(()=>{paintTimer=null;void paintResults();},32);
   };
-  void paintResults();
+  void paintResults(pages);
 
   // Obsidian's accessible tooltip replaces the browser's native title popup.
   for(const element of root.querySelectorAll('[title]')) {
@@ -2064,16 +2270,30 @@ return {
 
   setSearchIndex(index: SearchIndex|null,{pause=false}: {pause?:boolean}={}) {if(cardSearch.index===index && !pause) return;cardSearch.clear();cardSearch.index=index;if(pause) updateSearchCache=false;searchState.key=null;forceRefresh=true;refreshLater();},
 
-  refresh(file?: TAbstractFile) { if(file?.path) {forceRefresh=file.path.toLowerCase().endsWith('.md') || forceRefresh;cardSearch.invalidate(file.path);if(searchState.files?.has(file.path)) {cardSearch.cancel();searchState.key=null;}} revision++; pagesCache=null; S.tagCache = null; refreshLater(); },
+  refresh(file?: TAbstractFile) {
+    if(file?.path) {
+      if(isFile(file) && file.stat) delete S.contentCache[file.path+'::'+file.stat.mtime];
+      forceRefresh=file.path.toLowerCase().endsWith('.md') || forceRefresh;
+      cardSearch.invalidate(file.path);
+      if(searchState.files?.has(file.path)) {cardSearch.cancel();searchState.key=null;}
+    }
+    revision++;pagesCache=null;S.tagCache=null;refreshLater();
+  },
   refreshSettings() {forceRefresh=true;revision++;pagesCache=null;S.tagCache=null;refreshLater();},
-  dispose() { disposed = true; cardSearch.dispose();observer.disconnect(); for (const cleanup of layouts) cleanup(); layouts.clear(); closePopup(); exportModal?.close(); searchModal?.close(); deleteModal?.close(); dateGuidanceModal?.close(); dateMigrationModal?.close(); dragCleanup?.(); for (const timer of timers) window.clearTimeout(timer); timers.clear(); lifetime.abort(); releaseTooltips(); persist(takeSaved()); container.empty(); },
+  dispose() { disposed = true; closeAddMenu?.();cardSearch.dispose();observer.disconnect(); for (const cleanup of layouts) cleanup(); layouts.clear(); closePopup(); exportModal?.close(); searchModal?.close(); deleteModal?.close(); dateGuidanceModal?.close(); dateMigrationModal?.close(); dragCleanup?.(); for (const timer of timers) window.clearTimeout(timer); timers.clear(); lifetime.abort(); releaseTooltips(); persist(takeSaved()); container.empty(); },
 };
 
 }
 
 class KeepViewModal extends Modal {
   tooltipCleanup=()=>{};
-  prepareSurface() {this.contentEl.addClass('keep-view-root');this.tooltipCleanup();this.tooltipCleanup=suppressHoverTooltips(this.modalEl || this.contentEl);}
+  prepareSurface() {
+    this.contentEl.addClass('keep-view-root');
+    this.contentEl.addClass('kv-modal');
+    this.modalEl?.addClass('kv-dialog');
+    this.tooltipCleanup();
+    this.tooltipCleanup=suppressHoverTooltips(this.modalEl || this.contentEl);
+  }
 }
 
 class DeleteNotesModal extends KeepViewModal {
@@ -2150,8 +2370,8 @@ class TextSearchModal extends KeepViewModal {
     let committed=false;
 
     const commit=async (value: string)=>{if(committed) return;committed=true;try {await this.apply(value);this.close();} catch(error) {committed=false;new Notice(errorMessage(error) || msg("検索を開けませんでした"));}};
-    const search=actions.createEl('button',{text:msg("検索")});search.type='button';
     const clear=actions.createEl('button',{text:msg("クリア")});clear.type='button';
+    const search=actions.createEl('button',{text:msg("検索")});search.type='button';
     // Do not move focus before the tap completes: a closing mobile keyboard can
     // otherwise move the button out from under the user's finger.
     for(const button of [search,clear]) button.onpointerdown=(event)=>event.preventDefault();
@@ -2224,7 +2444,7 @@ class CacheDeleteModal extends KeepViewModal {
     root.createEl('p',{text:msg('この端末の検索キャッシュと旧キャッシュファイルを削除します。ノートや設定は残り、検索ボタンを押すまで再作成しません。')});
     const actions=root.createDiv({cls:'kv-modal-actions'});
     const cancel=actions.createEl('button',{text:msg('キャンセル')});cancel.onclick=()=>this.close();
-    const confirm=actions.createEl('button',{text:msg('削除する')});
+    const confirm=actions.createEl('button',{cls:'kv-delete-confirm',text:msg('削除する')});
     confirm.onclick=async()=>{
       if(this.busy) return;
       this.busy=true;confirm.disabled=true;cancel.disabled=true;
@@ -2441,7 +2661,6 @@ class KeepViewPlugin extends Plugin {
   saveQueue=Promise.resolve();
   async onload() {
     addIcon(KEEP_VIEW_ICON, KEEP_VIEW_ICON_SVG);
-    addIcon(TREE_ICON,TREE_ICON_SVG);
     const data = record(await this.loadData());
     this.saved = readState(data.state);
     this.settings = readSettings(data.settings,DEFAULT_SETTINGS);

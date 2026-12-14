@@ -14,6 +14,7 @@ export type TagNode = {
   type: string;
   id: string;
   tag?: string;
+  text?: string;
   children?: TagNode[];
 };
 export type Page = {
@@ -69,7 +70,14 @@ export type Bucket = {
   dirty: boolean;
   bytes: number;
 };
+export type SearchExpression = {
+  key: string;
+  context: (path:string) => string;
+  // An undecided result needs the note body.
+  test: (file:TFile, body?:string) => boolean | undefined;
+};
 export type CachedMatch = {
+  context?: string;
   file: TFile;
   mtime: number;
   size: number;

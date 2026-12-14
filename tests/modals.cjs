@@ -9,7 +9,7 @@ const theme=process.env.KEEP_VIEW_THEME_CSS||path.join(root,'.artifacts/host-css
 const sources=Object.fromEntries(fs.readdirSync(path.join(root,'lib')).filter(name=>/\.(ts|json)$/.test(name)).map(name=>[
   './lib/'+(name.endsWith('.json')?name:name.slice(0,-3)),name.endsWith('.json')?'module.exports='+fs.readFileSync(path.join(root,'lib',name),'utf8'):compileSource(fs.readFileSync(path.join(root,'lib',name),'utf8'))
 ]));
-sources.main=compileSource(fs.readFileSync(path.join(root,'main.ts'),'utf8'))+'\nmodule.exports={TextSearchModal,PathExportModal,KeepViewSettings,CreationDateModal,DEFAULT_SETTINGS};';
+sources.main=compileSource(fs.readFileSync(path.join(root,'main.ts'),'utf8'))+'\nmodule.exports={TextSearchModal,PathExportModal,KeepViewSettings,CreationDateModal,CacheDeleteModal,DeleteNotesModal,MigrationModal,DEFAULT_SETTINGS};';
 const screenshots=path.join(root,'.artifacts/ui');
 fs.mkdirSync(screenshots,{recursive:true});
 (async()=>{
@@ -60,9 +60,18 @@ fs.mkdirSync(screenshots,{recursive:true});
       await select.evaluate(el=>el.blur());await page.mouse.move(0,0);
       await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles.css'),'utf8')});
       const checkActionBorders=async()=>{
+        const geometry=await page.locator('.kv-modal-actions').evaluate(row=>{
+          const box=row.getBoundingClientRect();
+          return [...row.children].map(button=>{
+            const rect=button.getBoundingClientRect(),style=getComputedStyle(button);
+            return {height:rect.height,radius:style.borderRadius,weight:style.fontWeight,right:box.right-rect.right,inside:rect.left>=box.left-1 && rect.right<=box.right+1};
+          });
+        });
+        assert.ok(geometry.every(item=>item.height===36 && item.radius==='6px' && item.weight==='400' && item.inside),JSON.stringify(geometry));
+        assert.ok(Math.abs(geometry.at(-1).right)<1);
         const borders=await page.locator('.kv-modal-actions > button').evaluateAll(buttons=>buttons.map(el=>{
           const s=getComputedStyle(el),sample=document.createElement('span');sample.style.color='var(--background-modifier-border)';el.parentElement.append(sample);const expected=getComputedStyle(sample).color;sample.remove();
-          return {width:s.borderTopWidth,style:s.borderTopStyle,color:s.borderTopColor,expected};
+          return {width:s.borderTopWidth,style:s.borderTopStyle,color:s.borderTopColor,expected:el.classList.contains('kv-delete-confirm')?s.color:expected};
         }));
         assert.equal(borders.length,2);
         for(const border of borders){assert.equal(border.width,'1px');assert.equal(border.style,'solid');assert.equal(border.color,border.expected);}
@@ -83,7 +92,16 @@ fs.mkdirSync(screenshots,{recursive:true});
       const topGap=await page.locator('.kv-text-search-dialog').evaluate(el=>{const s=getComputedStyle(el),content=getComputedStyle(el.querySelector('.modal-content'));return el.querySelector('h2').getBoundingClientRect().top-el.getBoundingClientRect().top-parseFloat(s.paddingTop)-parseFloat(s.borderTopWidth)-parseFloat(content.paddingTop);});
       assert.ok(Math.abs(topGap)<1,`Search has no empty header row (${topGap}px)`);
       await checkActionBorders();
+      assert.deepEqual(await page.locator('.kv-modal-actions button').allTextContents(),['クリア','検索']);
+      const actions=page.locator('.kv-text-search-modal .kv-modal-actions');
+      assert.ok(await actions.evaluate(row=>{
+        const first=row.firstElementChild.getBoundingClientRect(),last=row.lastElementChild.getBoundingClientRect();
+        return first.width===60 && last.width===60 && last.left-first.right===8 && last.top===first.top &&
+          getComputedStyle(row.lastElementChild).backgroundColor===getComputedStyle(row.firstElementChild).backgroundColor &&
+          getComputedStyle(row.lastElementChild).color===getComputedStyle(row.firstElementChild).color;
+      }));
       await page.screenshot({path:path.join(screenshots,`host-search-${mode}-${mobile?'mobile':'desktop'}.png`)});
+      await page.locator('.kv-text-search-modal').screenshot({path:path.join(screenshots,`search-content-${mode}-${mobile?'mobile':'desktop'}.png`)});
       await page.getByRole('searchbox').fill(' query ');await page.getByRole('searchbox').press('Enter');
       await page.waitForFunction(()=>window.committed==='query'&&!document.querySelector('.kv-text-search-dialog'));
       await page.evaluate(()=>{
@@ -105,11 +123,23 @@ fs.mkdirSync(screenshots,{recursive:true});
         const checkbox=page.locator('.kv-date-guidance-modal input[type=checkbox]');
         await checkbox.check();assert.equal(await checkbox.isChecked(),true);
         assert.equal(await page.locator('.kv-date-guidance-modal').evaluate(el=>el.scrollWidth>el.clientWidth),false,'Popup content fits the pane');
+        await checkActionBorders();
         await checkbox.uncheck();
         await page.screenshot({path:path.join(screenshots,`date-guidance-popup-${language}-${mode}-${mobile?'mobile':'desktop'}.png`)});
         await checkbox.check();await page.evaluate(()=>dateModal.close());
         assert.equal(await page.evaluate(()=>guideOptOut),1,'Closing saves the checked preference once');
         await page.evaluate(()=>dateModal.close());assert.equal(await page.evaluate(()=>guideOptOut),1,'Closing twice cannot duplicate persistence');
+      }
+      for(const kind of ['cache','migration','delete']) {
+        await page.evaluate(kind=>{
+          require('./lib/i18n').setLanguage('ja');
+          window.dialog=kind==='cache'?new CacheDeleteModal(app,async()=>{}):kind==='migration'?new MigrationModal(app,'created'):new DeleteNotesModal(app,[{path:'Notes/one.md',file:null}],'source',async()=>{},()=>{});
+          dialog.open();
+        },kind);
+        await checkActionBorders();
+        if(kind==='delete') assert.equal(await page.locator('.kv-delete-modal > .kv-btn').isVisible(),false);
+        await page.screenshot({path:path.join(screenshots,`host-${kind}-${mode}-${mobile?'mobile':'desktop'}.png`)});
+        await page.evaluate(()=>dialog.close());
       }
       await page.close();
     }

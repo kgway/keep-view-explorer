@@ -18,7 +18,7 @@ Start with the Markdown notes already in your vault. In the demo, select `#proje
 
 1. Run **Open Keep View Explorer** from the command palette, or use its ribbon icon.
 2. Build a tag tree, choose folders or dates, and add full-text search. Tag filters include nested tags; you can also type an equivalent expression such as `#project AND NOT #writing`.
-3. Select the matching notes with Ctrl/Command-click on desktop or a long press on mobile. Use the selection toolbar to edit frontmatter tags or move notes. Inline body tags are preserved.
+3. Right-click cards on desktop or long-press them on mobile to select notes. Use the selection toolbar to edit frontmatter tags or move notes. Inline body tags are preserved.
 
 Your notes remain ordinary Markdown files. English and Japanese interfaces; desktop and mobile layouts. No additional account, advertising or telemetry. See the README for trash behavior, undo limits, local search-cache storage and Markdown external resources.
 
@@ -54,13 +54,15 @@ When updating manually, disable the plugin, replace these three files, then enab
 
 ## Usage
 
-Use the toolbar to combine tags, folders, date ranges and full-text search. For example, `#work AND NOT #done AND (#important OR #urgent)` matches work notes that are unfinished and important or urgent. When a saved view becomes visible, its full-text query and other filters are reapplied automatically to current notes. A view without a saved text query does not run a full-text scan, and hidden views wait until they become visible. Restoring results does not open or update the persistent search cache.
+Choose **Add**, then select the tag icon on the left or the text search icon on the right. Text search covers note titles and Markdown content. You can also type `#work AND ("estimate" OR "invoice") AND NOT #done`. Select a search term to edit it. The toolbar search applies to the entire expression as an additional AND condition.
+
+When a saved view becomes visible, its full-text query and other filters are reapplied automatically. Restoring results reuses the available search cache in read-only mode.
 
 New views start with modification time, newest first. Saved sorting choices are retained. Creation dates come from a frontmatter property, `created` by default. Missing or invalid creation dates use file creation time and sort together with notes that have a valid property, in the selected direction. Equal times use the path as a tie-breaker. Creation-date ranges use the same file creation time fallback. No property is changed. Modification dates use file modification time. Date ranges use the device timezone.
 
 When creation dates are in use, a dialog explains missing or invalid values once per app session for each date property. It shows the counts and, when a supported timestamp filename is available, offers the import preview. The dialog does not change notes. Check Don't show again and close it to save that choice across reloads and skip the extra guidance checks. Turn Creation date guidance back on in settings to restore it. Ordinary card filtering and manual date import remain available.
 
-Click or tap a card to open its note. Long-press to select it; on desktop, Ctrl/Command-click or Space on a focused card also selects it. The selection toolbar lets you draft tag edits and a destination folder, then apply them. Inline body tags are preserved. Folder selection moves the entire folder, including hidden notes, attachments and empty folders. File collisions receive numbered names; folder collisions and moves into their own descendants are rejected.
+Click or tap a card to open its note. Right-click or long-press a card or folder to select it. Repeat to deselect it. You can also use Ctrl/Command-click or press Space on a focused card. The selection toolbar lets you draft tag edits and a destination folder, then apply them. Inline body tags are preserved. Folder selection moves the entire folder, including hidden notes, attachments and empty folders. Files with conflicting names receive numbered names. Folder collisions and moves into their own descendants are rejected.
 
 Trash asks for confirmation by default. Undo/redo covers filters, selection and tag edits; moving and deleting are outside that history. Test file operations on synthetic notes before using them on important data.
 

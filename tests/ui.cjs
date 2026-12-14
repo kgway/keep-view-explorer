@@ -9,7 +9,41 @@ async function resize(page,size) {
   await page.setViewportSize(size);
   if(process.env.KEEP_VIEW_HOST_CSS) await page.evaluate(width=>document.body.classList.toggle('is-mobile',width<=500),size.width);
 }
-const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{recursive:true});
+const screenshots=path.join(root,'.artifacts',process.env.KEEP_VIEW_UI_OUTPUT||'ui');fs.mkdirSync(screenshots,{recursive:true});
+async function checkConditionContrast(page) {
+  const ratios=await page.locator('.kv-node-add-menu button,.kv-node-row button,.kv-add-btn,.kv-toolbar .kv-btn.is-active,.kv-segment,.kv-formula-input,.kv-counter,.kv-result-count,.kv-card-date,.kv-card-tag,.kv-search-footer button').evaluateAll(buttons=>{
+    const context=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    function luminance(colors) {
+      context.clearRect(0,0,1,1);
+      for(const color of colors) {context.fillStyle=color;context.fillRect(0,0,1,1);}
+      const rgb=Array.from(context.getImageData(0,0,1,1).data.slice(0,3),value=>{
+        const channel=value/255;
+        return channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4;
+      });
+      return 0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2];
+    }
+    return buttons.map(button=>{
+      // The standalone fixture has a transparent document over a white browser canvas.
+      const layers=[];
+      for(let surface=button;surface;surface=surface.parentElement) layers.unshift(getComputedStyle(surface).backgroundColor);
+      layers.unshift('#fff');
+      const placeholder=button.matches('.kv-formula-input');
+      const background=luminance(layers);
+      const foreground=luminance([...layers,getComputedStyle(button,placeholder?'::placeholder':null).color]);
+      const secondary=button.matches('.kv-counter,.kv-result-count,.kv-card-date');
+      const min=placeholder?2:secondary||!button.textContent?3:4.5;
+      const ratio=(Math.max(background,foreground)+0.05)/(Math.min(background,foreground)+0.05);
+      if(secondary || placeholder) {
+        const normal=luminance([...layers,getComputedStyle(button.closest('.keep-view-root')).color]);
+        if(ratio>=(Math.max(background,normal)+0.05)/(Math.min(background,normal)+0.05)) throw Error('Secondary text overwhelms primary text');
+      }
+      return {control:button.className,ratio,min};
+    });
+  });
+  assert.deepEqual(ratios.filter(item=>item.ratio<item.min),[]);
+  const styles=await page.locator('.kv-node-type,.kv-add-btn').evaluateAll(els=>els.map(el=>getComputedStyle(el).fontWeight));
+  assert.ok(styles.every(weight=>weight==='400'),'Add and all condition labels use regular weight');
+}
 (async () => {
   const browser = await chromium.launch({headless:true, ...(process.env.PLAYWRIGHT_CHANNEL ? {channel:process.env.PLAYWRIGHT_CHANNEL} : {})});
   try {
@@ -73,7 +107,11 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       const customIcons=new Map();window.liveComponents=0;window.renderedSources=[];
       window.require = () => ({Plugin:class{},ItemView:class{},Modal:MockModal,PluginSettingTab:class{},Notice:class{},
         Component:class{load(){this.active=true;liveComponents++;}unload(){if(this.active){liveComponents--;this.active=false;}}},
-        MarkdownRenderer:{render:async(app,text,el,source,component)=>{renderedSources.push(source);el.innerHTML=marked.parse(text);}},
+        MarkdownRenderer:{render:async(app,text,el,source,component)=>{
+          if(app.slowPreview && source==='blank.md') return;
+          if(app.slowPreview && source==='slow.md') await new Promise(resolve=>window.finishPreview=resolve);
+          renderedSources.push(source);el.insertAdjacentHTML('beforeend',marked.parse(text));
+        }},
         addIcon:(name,svg)=>customIcons.set(name,svg),
         setIcon:(el,name)=>{
           let svg;
@@ -104,7 +142,7 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       };
     },modules);
     await page.evaluate(()=>require('./lib/i18n').setLanguage('ja'));
-    await page.addScriptTag({content:compileSource(fs.readFileSync(path.join(root,'main.ts'),'utf8'))+'\naddIcon(TREE_ICON,TREE_ICON_SVG);window.currentSettings={...DEFAULT_SETTINGS,showDateGuidance:false};'});
+    await page.addScriptTag({content:compileSource(fs.readFileSync(path.join(root,'main.ts'),'utf8'))+'\nwindow.currentSettings={...DEFAULT_SETTINGS,showDateGuidance:false};'});
     assert.deepEqual(errors,[],'Compiled plugin source loads before mounting');
     // A new ItemView can open before Obsidian attaches its content to the workspace.
     await page.evaluate(()=>{
@@ -216,6 +254,9 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
         const bottom=Math.max(...[...document.querySelectorAll('.kv-card')].map(card=>card.getBoundingClientRect().bottom));
         return document.querySelector('.kv-load-more-wrap button').getBoundingClientRect().top-bottom;
       });
+      const pager=page.locator('.kv-load-more-wrap .kv-load-more-btn').first();
+      assert.equal(await pager.evaluate(el=>getComputedStyle(el).color),await page.locator('.kv-add-btn').first().evaluate(el=>getComputedStyle(el).color));
+      await page.locator('.kv-load-more-wrap').screenshot({path:path.join(screenshots,'pager-'+width+'.png')});
       assert.ok(gap>=23,`Card-to-pagination gap at ${width}px: ${gap}`);
     }
     await resize(page,{width:1200,height:850});
@@ -260,7 +301,13 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     await page.waitForFunction(()=>document.querySelector('.kv-card-preview h1'));
     await page.getByRole('combobox',{name:'表示密度'}).selectOption('single');
     await page.waitForFunction(()=>document.querySelector('.kv-masonry')?.dataset.columns==='1');
+    await page.locator('.kv-density-select').selectOption('compact');
+    assert.equal(await page.locator('.kv-card-preview').count(),0);
+    assert.equal(await page.locator('.kv-preview-select').isDisabled(),true);
     await page.getByRole('combobox',{name:'表示密度'}).selectOption('normal');
+    assert.equal(await page.locator('.kv-preview-select').inputValue(),'150');
+    assert.equal(await page.locator('.kv-preview-select').isEnabled(),true);
+    await page.waitForFunction(()=>document.querySelectorAll('.kv-card-preview h1').length===30);
     await page.waitForFunction(()=>document.querySelector('.kv-card-preview.is-scrollable'));
     await page.evaluate(()=>{window.beforeIdleCard=document.querySelector('.kv-card');controller.refresh();});
     await page.waitForTimeout(250);
@@ -348,12 +395,25 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     await page.evaluate(()=>{document.getElementById('view').scrollTop=0;});
     await page.waitForTimeout(250);
     const windowBeforeSelection=await page.locator('.kv-header').boundingBox();
+    const rightCard=page.locator('.kv-card-title').first();
+    const openedBefore=await page.evaluate(()=>opened.length);
+    await rightCard.click({button:'right'});
+    assert.equal(await page.locator('.kv-card.is-selected').count(),1);
+    await rightCard.click({button:'right'});
+    assert.equal(await page.locator('.kv-card.is-selected').count(),0,'Right-click again clears the same card');
+    assert.equal(await page.locator('.kv-selection-bar').isVisible(),false);
+    await rightCard.click({button:'right'});
+    await rightCard.click();
+    assert.equal(await page.locator('.kv-card.is-selected').count(),0,'A left click can still clear a right click');
     await page.locator('.kv-card-footer').first().dispatchEvent('pointerdown',{button:0,clientX:20,clientY:20});
     await page.waitForTimeout(550);
     await page.locator('.kv-card-footer').first().dispatchEvent('pointerup',{button:0});
+    await page.locator('.kv-card-footer').first().dispatchEvent('contextmenu',{button:2});
+    assert.equal(await page.evaluate(()=>opened.length),openedBefore);
     assert.equal(await page.locator('.kv-card.is-selected').count(),1,'Footer long press selects the card');
     assert.equal((await page.locator('.kv-header').boundingBox()).y,windowBeforeSelection.y,'Selection overlay never shifts the existing toolbar');
     const selectionStyle=await page.locator('.kv-selection-bar').evaluate(bar=>({color:getComputedStyle(bar).outlineColor,card:getComputedStyle(document.querySelector('.kv-card.is-selected')).outlineColor,count:bar.querySelector('.kv-selection-count').getBoundingClientRect().left,exit:bar.querySelector('button').getBoundingClientRect().right}));
+    assert.equal(await page.locator('.kv-selection-count').evaluate(el=>getComputedStyle(el).color),await page.locator('.kv-add-btn').first().evaluate(el=>getComputedStyle(el).color));
     assert.equal(selectionStyle.color,selectionStyle.card);assert.ok(selectionStyle.count-selectionStyle.exit<20);
     await page.locator('.kv-header').dispatchEvent('pointerdown',{button:0});
     assert.equal(await page.locator('.kv-card.is-selected').count(),1,'Outside tap retains selection');
@@ -368,6 +428,8 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     await page.waitForTimeout(220);
     await page.locator('.kv-selection-bar').screenshot({path:path.join(screenshots,'preview-selection.png')});
     await resize(page,{width:360,height:850});
+    assert.equal(await page.getByRole('button',{name:'タグを編集',exact:true}).locator('[data-icon="tags"]').count(),1);
+    assert.equal(await page.getByRole('button',{name:'フォルダを移動',exact:true}).locator('[data-icon="folder-input"]').count(),1);
     await page.locator('.kv-selection-bar').screenshot({path:path.join(screenshots,'preview-selection-mobile.png')});
     await resize(page,{width:1200,height:850});
     await page.evaluate(()=>{
@@ -394,7 +456,7 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     assert.equal(await page.locator('.kv-dropdown input[aria-label="common"]').isChecked(),false);
     assert.equal(await page.locator('.kv-dropdown input[aria-label="仕事"]').first().isChecked(),true);
 
-    assert.equal(await page.locator('.kv-selection-bar .kv-icon-btn').count(),2,'Selection toolbar has exit and trash icons');
+    assert.deepEqual(await page.locator('.kv-selection-bar .kv-icon-btn svg').evaluateAll(icons=>icons.map(icon=>icon.dataset.icon)),['x','tags','folder-input','trash-2']);
     assert.equal(await page.locator('.kv-selection-confirm').evaluate(el=>getComputedStyle(el).outlineColor),await page.locator('.kv-card.is-selected').first().evaluate(el=>getComputedStyle(el).outlineColor));
     await page.evaluate(()=>document.querySelector('[aria-label="元に戻す"]').click());
     assert.equal(await page.evaluate(()=>bulkWrites.length),0,'Draft undo does not write');
@@ -530,6 +592,11 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     await page.getByRole('button',{name:'すべて折りたたむ',exact:true}).click();
     assert.equal(await page.locator('.kv-card').count(),21);
     const folderRow=page.locator('[data-folder="仕事"] > .kv-result-folder-heading > .kv-result-folder');
+    await folderRow.click({button:'right'});
+    assert.equal(await folderRow.getAttribute('aria-pressed'),'true');
+    await folderRow.click({button:'right'});
+    assert.equal(await folderRow.getAttribute('aria-pressed'),'false');
+    assert.equal(await folderRow.getAttribute('aria-expanded'),'false');
     await folderRow.dispatchEvent('pointerdown',{button:0,clientX:20,clientY:20});await page.waitForTimeout(550);await folderRow.dispatchEvent('pointerup',{button:0});
     assert.equal(await page.locator('.kv-selection-count').textContent(),'61 件選択','Folder selection includes descendants and paginated notes');
     assert.equal(await folderRow.getAttribute('aria-pressed'),'true');
@@ -708,6 +775,14 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       const sortBounds=await page.locator('.kv-sort-tools').boundingBox();
       const orderBounds=await page.locator('.kv-sort-tools > button').boundingBox();
       assert.ok(orderBounds.x+orderBounds.width<=bounds.tag.left,'Sort and tagless do not overlap');
+      const labels=await page.locator('.kv-sort-tools .kv-segment,.kv-no-tag').evaluateAll(els=>els.map(el=>{
+        const range=document.createRange();range.selectNodeContents(el);
+        return {font:getComputedStyle(el).fontSize,space:el.clientWidth-range.getBoundingClientRect().width};
+      }));
+      const narrow=await page.locator('#view').evaluate(el=>el.clientWidth<=300);
+      assert.ok(labels.length===4 && labels.every((label,i)=>label.font===(narrow && i<3?'11px':'12px') && label.space>=7),JSON.stringify({width,labels}));
+      assert.equal(bounds.tag.height,36);
+      assert.ok(bounds.tag.width<=64);
       assert.equal(await page.locator('.kv-date-range span').textContent(),'–');
       await page.getByRole('button',{name:'期間を解除',exact:true}).click();
     }
@@ -744,6 +819,7 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       const originalMatchMedia=window.matchMedia.bind(window);
       window.matchMedia=query=>query==='(pointer: coarse)'?{matches:true}:originalMatchMedia(query);
       const viewport=new EventTarget(); Object.assign(viewport,{offsetLeft:0,offsetTop:0,width:360,height:850});
+      window.originalViewport=Object.getOwnPropertyDescriptor(window,'visualViewport');
       Object.defineProperty(window,'visualViewport',{configurable:true,value:viewport});
       const sc=document.getElementById('view');sc.scrollTop=0;
     });
@@ -771,7 +847,11 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     assert.ok(keyboardPopup && keyboardPopup.y>=0 && keyboardPopup.y+keyboardPopup.height<=210,JSON.stringify(await page.evaluate(()=>({popup:document.querySelector('.kv-dropdown')?.outerHTML,anchor:document.querySelector('.kv-tag-selected')?.getBoundingClientRect().toJSON(),active:document.activeElement?.outerHTML,scroll:document.getElementById('view').scrollTop}))));
     await page.evaluate(()=>{document.getElementById('view').scrollTop=550;});
     await page.waitForFunction(()=>document.querySelector('.kv-dropdown')?.style.visibility==='hidden',null,{timeout:3000}).catch(async error=>{console.error(await page.evaluate(()=>({popup:document.querySelector('.kv-dropdown')?.outerHTML,anchor:document.querySelector('.kv-tag-selected')?.getBoundingClientRect().toJSON(),active:document.activeElement?.outerHTML,scroll:document.getElementById('view').scrollTop})));throw error;});
-    await page.evaluate(()=>controller.dispose());
+    await page.evaluate(()=>{
+      controller.dispose();
+      if(window.originalViewport) Object.defineProperty(window,'visualViewport',window.originalViewport);
+      else delete window.visualViewport;
+    });
     assert.equal(await page.evaluate(()=>liveComponents),0);
     await page.evaluate(()=>{
       window.deleteFiles=['alpha.md','Notes/beta.md','gamma.md'].map((path,i)=>({path,basename:path.split('/').pop().replace('.md',''),parent:{path:i===1?'Notes':'/'},stat:{mtime:Date.now(),ctime:Date.now()},i}));
@@ -896,7 +976,109 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     await page.evaluate(()=>{indexController.dispose();indexSaved.textQuery='no-such-text';mountIndexed();});
     await page.waitForFunction(()=>!!document.querySelector('.kv-empty') && !document.querySelector('.kv-search-status'));
     assert.equal(await page.locator('.kv-card').count(),0,'A restored zero-hit query shows the ordinary empty-result state');
+    await page.evaluate(()=>{
+      indexController.dispose();
+      indexSaved.textQuery='';
+      indexApp.metadataCache.getFileCache=file=>({tags:file.i===1?['#仕事/重要']:[]});
+      indexApp.vault.getName=()=>'Synthetic notes';
+      mountIndexed();
+    });
+    await resize(page,{width:360,height:850});
+    const applyExpression=async value=>{
+      await page.locator('.kv-formula-input').fill(value);
+      await page.locator('.kv-formula-input').press('Enter');
+      await page.waitForFunction(()=>!document.querySelector('.kv-search-status'));
+    };
+    assert.equal(await page.locator('.kv-view-actions [data-icon="text-search"]').count(),1);
+    const radii=await page.locator('.kv-toolbar button,.kv-primary-tools select,.kv-add-btn,.kv-node-type').evaluateAll(els=>els.map(el=>getComputedStyle(el).borderRadius));
+    assert.ok(radii.every(radius=>radius==='6px'),JSON.stringify(radii));
+    assert.equal(await page.locator('.kv-formula-input').evaluate(el=>getComputedStyle(el).borderRadius),'8px 8px 0px 0px');
+    await applyExpression('#仕事 OR "needle"');
+    assert.deepEqual(await page.locator('.kv-search-footer .kv-btn').evaluate(el=>[el.offsetWidth,el.offsetHeight]),[60,36]);
+    assert.equal(await page.locator('.kv-card').count(),2,'A tag can satisfy OR even when the body does not match');
+    await page.locator('.kv-search-panel').screenshot({path:path.join(screenshots,'mixed-text-mobile.png')});
+    await page.getByRole('button',{name:'パス出力',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.kv-export-modal textarea')?.value.startsWith('{'));
+    const mixedExport=JSON.parse(await page.locator('.kv-export-modal textarea').inputValue());
+    assert.deepEqual(mixedExport.paths,['Notes/one.md','Notes/two.md']);
+    assert.equal(mixedExport.filters.formula,'#仕事 OR "needle"');
+    await page.evaluate(()=>lastOpenedModal.close());
+    await search('買い物');
+    await waitRestoredSearch();
+    assert.equal(await page.locator('.kv-card').getAttribute('data-path'),'Notes/one.md');
+    await search('');
+    await applyExpression('#仕事 AND NOT "別の本文"');
+    assert.equal(await page.locator('.kv-card').count(),0);
+    await applyExpression('#仕事');
+    await page.locator('.kv-node-tag .kv-node-type-tag').click();
+    await page.waitForTimeout(200); // The formula field's delayed cleanup must leave this popup open.
+    await page.getByRole('button',{name:'全文検索に変更'}).click({timeout:3000});
+    await page.getByRole('searchbox',{name:'検索する文字'}).waitFor();
+    await page.evaluate(()=>lastOpenedModal.close());
+    assert.equal(await page.locator('.kv-formula-input').inputValue(),'#仕事');
+    await page.locator('.kv-add-btn').last().click();
+    await page.locator('.kv-search-panel').screenshot({path:path.join(screenshots,'mixed-add-mobile.png')});
+    await page.getByRole('button',{name:'全文検索の条件を追加'}).click();
+    await page.getByRole('searchbox',{name:'検索する文字'}).fill('別の本文');
+    await page.locator('.kv-text-search-modal button').filter({hasText:/^検索$/}).click();
+    await waitRestoredSearch();
+    assert.equal(await page.locator('.kv-formula-input').inputValue(),'#仕事 AND "別の本文"');
+    await page.locator('.kv-add-btn').last().click();
+    assert.equal(await page.getByRole('button',{name:'タグ条件の種類を変更'}).locator('[data-icon="tag"]').count(),1);
+    assert.equal(await page.getByRole('button',{name:'全文検索条件の種類を変更'}).locator('[data-icon="text-search"]').count(),1);
+    await page.locator('.kv-header').screenshot({path:path.join(screenshots,'conditions-combined.png')});
+    await checkConditionContrast(page);
+    if(process.env.KEEP_VIEW_HOST_CSS) {
+      const session=await page.context().newCDPSession(page);
+      for(const type of ['protanopia','deuteranopia','tritanopia','achromatopsia']) {
+        await session.send('Emulation.setEmulatedVisionDeficiency',{type});
+        await page.locator('.kv-search-panel').screenshot({path:path.join(screenshots,`conditions-${type}.png`)});
+      }
+      await session.send('Emulation.setEmulatedVisionDeficiency',{type:'none'});
+      await session.detach();
+      await page.evaluate(()=>document.body.classList.replace('theme-light','theme-dark'));
+      await page.locator('.kv-header').screenshot({path:path.join(screenshots,'conditions-combined-dark.png')});
+      await checkConditionContrast(page);
+      await page.evaluate(()=>document.body.classList.replace('theme-dark','theme-light'));
+    }
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.kv-card').getAttribute('data-path'),'Notes/two.md');
+    const mixedWrites=await page.evaluate(()=>indexWrites);
+    await page.evaluate(()=>{indexController.dispose();mountIndexed();});
+    await waitRestoredSearch();
+    assert.equal(await page.evaluate(()=>indexWrites),mixedWrites);
+    await page.locator('.kv-node-text .kv-tag-selected').click();
+    await page.getByRole('searchbox',{name:'検索する文字'}).fill('needle');
+    await page.getByRole('searchbox',{name:'検索する文字'}).press('Enter');
+    await page.waitForFunction(()=>!!document.querySelector('.kv-empty') && !document.querySelector('.kv-search-status'));
+    await page.locator('.kv-node-text .kv-tag-selected').click();
+    await page.locator('.kv-text-search-modal button').filter({hasText:/^クリア$/}).click();
+    await waitRestoredSearch();
+    assert.equal(await page.locator('.kv-formula-input').inputValue(),'#仕事');
+    await page.locator('.kv-undo').click();
+    await page.waitForFunction(()=>!!document.querySelector('.kv-empty') && !document.querySelector('.kv-search-status'));
+    assert.equal(await page.locator('.kv-formula-input').inputValue(),'#仕事 AND "needle"');
+    await page.locator('.kv-redo').click();
+    await waitRestoredSearch();
+    assert.equal(await page.locator('.kv-formula-input').inputValue(),'#仕事');
     await page.evaluate(()=>indexController.dispose());
+    await page.evaluate(()=>{
+      const files=['blank.md','slow.md','blocked.md','ok.md'].map(path=>({path,basename:path,parent:{path:'/'},stat:{mtime:1,ctime:1,size:20}}));
+      const vault={getMarkdownFiles:()=>files,getAbstractFileByPath:path=>files.find(file=>file.path===path),
+        cachedRead:async file=>file.path==='blocked.md'?new Promise(()=>{}):'**note** '+file.path,
+        read:async file=>'direct '+file.path};
+      const index={search:async()=>({matches:new Set(files.map(f=>f.path)),errors:[],cancelled:false})};
+      window.delayed=mountKeepView({vault,slowPreview:true,metadataCache:{getFileCache:()=>({tags:[]})}},document.getElementById('view').createDiv(),{textQuery:'note'},()=>{},currentSettings,index);
+    });
+    const previewOf=path=>page.locator('[data-path="'+path+'"] .kv-card-preview');
+    await previewOf('ok.md').locator('strong').waitFor({timeout:3000});
+    assert.equal(await previewOf('blank.md').textContent(),'note blank.md');
+    await page.waitForFunction(()=>document.querySelector('[data-path="slow.md"] .kv-card-preview')?.textContent==='note slow.md',null,{timeout:3000});
+    await page.evaluate(()=>finishPreview());
+    await previewOf('slow.md').locator('strong').waitFor();
+    assert.equal((await previewOf('slow.md').textContent()).trim(),'note slow.md');
+    await page.waitForFunction(()=>document.querySelector('[data-path="blocked.md"] .kv-card-preview')?.textContent.trim()==='direct blocked.md',null,{timeout:6500});
+    await page.evaluate(()=>delayed.dispose());
     for(const progressWidth of [1000,360,320]) {
     await resize(page,{width:progressWidth,height:850});
     await page.evaluate(()=>{
@@ -1037,13 +1219,26 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     assert.equal(await page.evaluate(()=>migrationWrites),1);
     await page.evaluate(()=>migrationModal.close());
     const checkNotControls=async(language,width)=>{
+      const example=await page.locator('.kv-formula-input').evaluate(field=>{
+        const style=getComputedStyle(field),hint=getComputedStyle(field,'::placeholder');
+        const span=document.createElement('span');
+        Object.assign(span.style,{position:'absolute',whiteSpace:'pre',fontFamily:hint.fontFamily,fontSize:hint.fontSize,fontWeight:hint.fontWeight});
+        span.textContent=field.placeholder;
+        document.body.append(span);
+        const used=span.getBoundingClientRect().width;
+        span.remove();
+        return {used,available:field.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),text:field.placeholder};
+      });
+      assert.equal(example.text,language==='en'?'e.g. #work AND NOT #done AND (#hot OR #urgent)':'例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)');
+      console.log('Formula example',language,width,example.used,example.available);
+      assert.ok(example.used<=example.available,'The full formula example must fit');
       const assertAdd=async button=>{
         assert.equal(await button.textContent(),language==='ja'?'追加':'Add');
         const bounds=await button.evaluate(el=>{
           const s=getComputedStyle(el),r=el.getBoundingClientRect();
           return {width:r.width,height:r.height,padding:s.padding,radius:s.borderRadius,inside:[...el.children].every(child=>{const c=child.getBoundingClientRect();return c.left>=r.left && c.right<=r.right && c.top>=r.top && c.bottom<=r.bottom;})};
         });
-        assert.deepEqual(bounds,{width:56,height:44,padding:'1px 4px',radius:'6px',inside:true},'Short Add label fits without changing the shared button shape');
+        assert.ok(bounds.width>=56 && bounds.width<=68 && bounds.height>=40 && bounds.height<=44 && bounds.radius==='6px' && bounds.inside,JSON.stringify(bounds));
       };
       await page.locator('.kv-add-btn').first().click();
       await page.locator('.kv-add-row .kv-node-type-not').click();
@@ -1052,7 +1247,9 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       await assertAdd(add);
       assert.equal(await add.getAttribute('aria-label'),language==='ja'?'NOTの対象を追加':'Add NOT target');
       await page.locator('.kv-tree-area').screenshot({path:path.join(screenshots,`not-empty-${language}-${width}.png`)});
-      await add.click();await not.locator(':scope > .kv-add-row .kv-node-type-tag').click();
+      await add.click();
+      assert.ok(await not.locator('.kv-node-add-menu').evaluate(el=>el.scrollWidth<=el.clientWidth));
+      await not.locator(':scope > .kv-add-row .kv-node-type-tag').click();
       assert.equal(await add.count(),0,'A filled NOT has no extraneous disabled Add button');
       assert.equal(await page.locator('.kv-add-btn:disabled').count(),0);
       await page.locator('.kv-tree-area').screenshot({path:path.join(screenshots,`not-filled-${language}-${width}.png`)});
@@ -1087,6 +1284,7 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       },width);
       await page.waitForFunction(()=>document.querySelector('.kv-card'));
       assert.equal(await page.locator('.keep-view-root[lang=en]:has(.kv-header)').count(),1);
+      assert.equal(await page.locator('.kv-primary-tools [data-icon="folder-tree"]').count(),1);
       assert.deepEqual(await page.locator('.kv-segment').allTextContents(),['Created','Modified','Title']);
       assert.equal(await page.getByRole('combobox',{name:'Card density'}).inputValue(),'normal');
       assert.equal(await page.getByRole('combobox',{name:'Preview length'}).locator('option:checked').textContent(),'150 chars');
@@ -1102,6 +1300,7 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       });
       assert.equal(folderStyle.border,'0px');assert.equal(folderStyle.iconWidth,18);assert.equal(folderStyle.chevronWidth,28);
       assert.equal(folderStyle.countColor,folderStyle.summaryColor);
+      assert.ok(await page.locator('.kv-result-count,.kv-output-actions .kv-counter').evaluateAll(els=>els.every(el=>getComputedStyle(el).fontSize==='12px')));
       await page.locator('.kv-result-folder > .kv-dropdown-toggle').first().hover();
       assert.equal(await page.locator('.kv-result-folder > .kv-dropdown-toggle').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','Tree disclosure has no separate hover box');
       await page.mouse.move(0,0);
@@ -1116,10 +1315,31 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       await page.getByRole('checkbox',{name:'All',exact:true}).click();await page.keyboard.press('Escape');
       assert.equal(await page.locator('.kv-output-actions [data-icon="log-out"]').count(),1);
       await page.locator('.kv-add-btn').first().click();
-      const typeSizes=await page.locator('.kv-add-row .kv-node-type').evaluateAll(els=>els.map(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height})));
-      assert.equal(typeSizes.length,4);assert.ok(typeSizes.every(size=>size.width===typeSizes[0].width && size.height===typeSizes[0].height));
-      assert.deepEqual(await page.locator('.kv-add-btn').first().evaluate(el=>{const s=getComputedStyle(el);return {width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height,padding:s.padding,border:s.borderWidth,radius:s.borderRadius,font:s.fontSize,line:s.lineHeight};}),{width:56,height:44,padding:'1px 4px',border:'1px',radius:'6px',font:'11px',line:'normal'},'Tag Add has identical geometry on desktop and mobile');
-      await page.locator('.kv-add-btn').first().click();
+      const menu=page.locator('.kv-node-add-menu');
+      const options=await menu.locator('button').evaluateAll(els=>els.map(el=>{
+        const r=el.getBoundingClientRect();
+        return {label:el.textContent,width:r.width,height:r.height,x:r.x,y:r.y,overflow:el.scrollWidth>el.clientWidth};
+      }));
+      assert.deepEqual(options.map(o=>o.label),['','AND','OR','NOT','']);
+      assert.equal(await menu.getByRole('button',{name:'Add tag condition'}).locator('[data-icon="tag"]').count(),1);
+      assert.ok(options.every((o,i)=>o.height===32 && o.width>=32 && !o.overflow && o.y===options[0].y && (!i || o.x>=options[i-1].x+options[i-1].width)),JSON.stringify(options));
+      assert.equal(options[0].width,options[0].height);
+      assert.ok(options.slice(1,4).every(o=>Math.abs(o.width-options[1].width)<1 && o.width<=44));
+      assert.equal(await menu.getByRole('button',{name:'Add full-text condition'}).locator('[data-icon="text-search"]').count(),1);
+      const add=page.locator('.kv-add-btn').first();
+      assert.equal(await add.getAttribute('aria-expanded'),'true');
+      const addBox=await add.boundingBox();
+      assert.ok(addBox.height>options[0].height && addBox.width>options[0].width);
+      assert.ok(await menu.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+      await page.locator('.kv-search-panel').screenshot({path:path.join(screenshots,`condition-menu-en-${width}.png`)});
+      await page.keyboard.press('Escape');
+      assert.equal(await add.getAttribute('aria-expanded'),'false');
+      await page.keyboard.press('Enter');
+      assert.equal(await menu.locator('button:focus').getAttribute('aria-label'),'Add tag condition');
+      await page.keyboard.press('Escape');
+      await page.locator('.kv-root-node-row button').click();
+      assert.deepEqual(await page.locator('.kv-type-popup button').allTextContents(),['OR','NOT']);
+      await page.keyboard.press('Escape');
       await checkNotControls('en',width);
       const englishSizes=await page.locator('.kv-segment,.kv-primary-tools select').evaluateAll(els=>els.map(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height})));
       const segmentWidths=await page.locator('.kv-segment').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().width));
@@ -1130,6 +1350,15 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       assert.equal(await page.locator('.kv-preview-select').evaluate(el=>getComputedStyle(el).fontSize),'12px','Preview labels keep normal text size whenever they fit');
       await checkNotControls('ja',width);
       await page.screenshot({path:path.join(screenshots,`preview-japanese-${width}.png`)});
+      await page.locator('.kv-add-btn').first().click();
+      await page.locator('.kv-header').screenshot({path:path.join(screenshots,`condition-menu-ja-${width}.png`)});
+      await checkConditionContrast(page);
+      if(process.env.KEEP_VIEW_HOST_CSS) {
+        await page.evaluate(()=>{document.body.classList.replace('theme-light','theme-dark');});
+        await page.locator('.kv-header').screenshot({path:path.join(screenshots,`condition-menu-dark-${width}.png`)});
+        await checkConditionContrast(page);
+        await page.evaluate(()=>{document.body.classList.replace('theme-dark','theme-light');});
+      }
       await page.evaluate(()=>languageController.dispose());
     }
     for(const width of [1200,360]) {
@@ -1259,17 +1488,14 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
     await page.waitForFunction(()=>document.querySelector('.kv-date-guidance-modal'));
     await page.evaluate(()=>guideController.dispose());
     const hoverPage=await browser.newPage({viewport:{width:1200,height:850}});
-    await hoverPage.setContent('<style>:root{--background-primary:#fff;--background-secondary:#f7f7f8;--background-modifier-border:#ddd;--text-normal:#222;--text-muted:#666;--interactive-accent:#6958c7}button:hover{box-shadow:0 5px 10px red;transform:translateY(-2px)}</style><div class="keep-view-root"><div class="kv-controls"><button class="kv-segment is-active">Selected</button><button class="kv-segment">Unselected</button></div><button class="kv-btn">Clear</button><button class="kv-btn kv-icon-btn is-active">Tree</button><button class="kv-add-btn kv-btn">Add</button><button class="kv-load-more-btn">More</button><button class="kv-result-folder">Folder</button><select><option>150 chars</option></select><div class="kv-dropdown-item" role="button">Dropdown</div><button class="kv-node-type kv-node-type-and">AND</button><div class="kv-card">Card</div></div><div class="kv-settings"><button>Reset</button></div><div class="kv-text-search-modal"><button>Search</button></div>');
+    await hoverPage.setContent('<style>:root{--background-primary:#fff;--background-secondary:#f7f7f8;--background-modifier-border:#ddd;--text-normal:#222;--text-muted:#666;--interactive-accent:#6958c7}button:hover{box-shadow:0 5px 10px red;transform:translateY(-2px)}</style><div class="keep-view-root"><div class="kv-controls"><button class="kv-segment is-active">Selected</button><button class="kv-segment">Unselected</button></div><button class="kv-btn">Clear</button><button class="kv-btn kv-icon-btn is-active">Tree</button><button class="kv-add-btn kv-btn">Add</button><button class="kv-load-more-btn">More</button><button class="kv-result-folder">Folder</button><select><option>150 chars</option></select><div class="kv-dropdown-item" role="button">Dropdown</div><button class="kv-node-type kv-node-type-and">AND</button><div class="kv-card">Card</div></div><div class="kv-settings"><button>Reset</button></div><div class="keep-view-root kv-modal kv-text-search-modal"><div class="kv-modal-actions"><button>Search</button></div></div>');
     await hoverPage.addStyleTag({content:fs.readFileSync(path.join(root,'styles.css'),'utf8')});
-    const inactiveColor=async()=>hoverPage.locator('.kv-segment:not(.is-active)').evaluate(el=>getComputedStyle(el).backgroundColor);
-    await hoverPage.locator('.kv-segment:not(.is-active)').hover();const mutedHoverColor=await inactiveColor();
     for(const control of await hoverPage.locator('button:not(.kv-segment):not(.kv-add-btn):not(.is-active):not(.kv-node-type):not(.kv-settings *),select,[role=button]').all()) {
       assert.equal(await control.evaluate(el=>getComputedStyle(el).boxShadow),'none','Controls never have shadows at rest');
       await control.hover();
       const style=await control.evaluate(el=>{const s=getComputedStyle(el);return {background:s.backgroundColor,shadow:s.boxShadow,transform:s.transform,transition:s.transitionDuration};});
       assert.deepEqual({shadow:style.shadow,transform:style.transform,transition:style.transition},{shadow:'none',transform:'none',transition:'0s'},'Controls stay still without shadow');
-      if(await control.evaluate(el=>!!el.closest('.kv-text-search-modal'))) assert.equal(style.background,mutedHoverColor);
-      else assert.equal(style.background,'rgb(247, 247, 248)');
+      assert.equal(style.background,'rgb(247, 247, 248)');
     }
     await hoverPage.mouse.move(0,0);
     const selectedHoverControl=hoverPage.locator('.kv-segment.is-active'),inactive=hoverPage.locator('.kv-segment:not(.is-active)');
@@ -1306,6 +1532,9 @@ const screenshots=path.join(root,'.artifacts','ui');fs.mkdirSync(screenshots,{re
       },state=>window.dragSaved=state,{...DEFAULT_SETTINGS,showDateGuidance:false});
     });
     const dragHandle=await page.locator('.kv-drag-handle').nth(1).boundingBox();
+    assert.equal(await page.locator('.kv-drag-handle [data-icon="grip-vertical"]').count(),2);
+    await page.locator('.kv-drag-handle').nth(1).click();
+    assert.equal(await page.evaluate(()=>dragSaved.searchTree.children[0].id),'drag-a');
     const dropLine=await page.locator('.kv-tree-area > .kv-node > .kv-drop-line').first().boundingBox();
     await page.mouse.move(dragHandle.x+dragHandle.width/2,dragHandle.y+dragHandle.height/2);
     await page.mouse.down();await page.mouse.move(dropLine.x+dropLine.width/2,dropLine.y+dropLine.height/2,{steps:8});

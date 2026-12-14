@@ -9,7 +9,7 @@ const source = fs.readFileSync(require('node:path').join(__dirname, '..', 'main.
 
 function core(saved={}) {
   const sandbox = {module:{exports:{}}, require:() => ({Plugin:class {}, ItemView:class {}, Modal:class {}, PluginSettingTab:class{}, getAllTags:cache=>cache.tags}), structuredClone, console};
-  const modified = source.replace('\nrender();\nreturn {', '\nreturn {S, parseFormula, evalNode, nodeToFormula, moveNode, getContent, getPages, stripContent, extractThumb, sortArr, doUndo, doRedo, filteredPages};\nreturn {').replace('const render = () => {', 'const render = () => { return;');
+  const modified = source.replace('\nrender();\nreturn {', '\nreturn {S, parseFormula, evalNode, nodeToFormula, mixedSearch, candidatePages, moveNode, getContent, getPages, stripContent, extractThumb, sortArr, doUndo, doRedo, filteredPages};\nreturn {').replace('const render = () => {', 'const render = () => { return;');
   runSource(modified + '\nmodule.exports = mountKeepView;', installModules(sandbox));
   const win = {AbortController, setTimeout, clearTimeout, ResizeObserver:class {observe(){} disconnect(){}}};
   const app = {vault:{getMarkdownFiles:()=>[],getAbstractFileByPath:()=>({}),cachedRead:async()=>''},metadataCache:{getFileCache:()=>null}};
@@ -53,6 +53,52 @@ test('tag expressions preserve Unicode recognized by Obsidian and match case-ins
   assert.equal(a.evalNode(a.parseFormula('#CAFÉ AND #ANDromeda'),['#café','#andromeda']),true);
   assert.throws(()=>a.parseFormula('#'));
 });
+test('quoted literals round-trip beside tags, including operators, quotes and backslashes',()=>{
+  const {api:a}=core();
+  const literal='AND (#仕事) OR "見積" \\draft';
+  const tree=a.parseFormula('#project AND NOT ('+JSON.stringify(literal)+' OR "中止")');
+  const restored=a.parseFormula(a.nodeToFormula(tree,true));
+  assert.equal(a.evalNode(restored,['#project']),undefined);
+  assert.equal(a.evalNode(restored,[]),false);
+  assert.equal(a.evalNode(restored,['#project'],term=>term===literal),false);
+  assert.equal(a.evalNode(restored,['#project'],()=>false),true);
+  assert.equal(a.parseFormula('"OR"').children[0].text,'OR');
+  for(const value of ['"unfinished','""','"   "','#work OR "test" "extra"']) assert.throws(()=>a.parseFormula(value));
+});
+
+test('mixed filters read each undecided note once and never turn a failed read into a NOT match',async()=>{
+  const {api:a,app}=core();
+  const {CardSearch}=require('./load-source.cjs').loadSource('../lib/card-search');
+  const {SearchIndex}=require('./load-source.cjs').loadSource('../lib/search-index');
+  const files=['one','two','three','four','five'].map((basename,i)=>({basename,path:basename+'.md',stat:{mtime:1,size:5},i}));
+  const pages=files.map(file=>({file:{...file,tags:file.i===0?['#keep']:[]}}));
+  let reads=[],writes=0;
+  const storage={read:async()=>null,paths:async()=>[],write:async()=>{writes++;},close(){}};
+  app.vault.adapter={exists:async()=>false};
+  app.vault.getAbstractFileByPath=path=>files.find(file=>file.path===path);
+  app.vault.cachedRead=async file=>{
+    reads.push(file.i);
+    if(file.i===4) throw Error('read error');
+    return ['','buy café','buy café done','buy estimate'][file.i];
+  };
+  a.S.searchTree=a.parseFormula('#keep OR ("buy" AND ("CAFE\u0301" OR "estimate") AND NOT "done")');
+  for(const index of [null,new SearchIndex(app,'cache',{storage,yieldTask:async()=>{}})]) {
+    const engine=new CardSearch(app,{index});
+    reads=[];
+    const expression=a.mixedSearch(pages,'');
+    const result=await engine.search(expression,files);
+    assert.deepEqual([...result.matches].sort(),['four.md','one.md','two.md']);
+    assert.deepEqual(result.errors,['five.md']);
+    assert.deepEqual(reads.sort(),[1,2,3,4]);
+    assert.equal(writes,0);
+    const next=await engine.search(a.mixedSearch(pages,'four'),files);
+    assert.deepEqual([...next.matches],['four.md']);
+    const updated=pages.map(page=>({file:{...page.file,tags:[]}}));
+    await engine.search(expression,files);
+    assert.equal((await engine.search(a.mixedSearch(updated,''),files)).matches.has('one.md'),false);
+  }
+});
+
 test('dragging into self, descendants or full NOT does not remove source', () => {
   const {api:a} = core();
   a.S.searchTree = {type:'and',id:'root',children:[{type:'and',id:'g',children:[{type:'tag',id:'a',tag:'a'}]},{type:'not',id:'n',children:[{type:'tag',id:'b',tag:'b'}]}]};
@@ -81,11 +127,32 @@ test('preview read is shared and rejected read settles', async () => {
   await entry.promise;
   assert.equal(reads,1); assert.equal(entry.loading,false); assert.match(entry.summary,/読み込めません/);
 });
+test('a nonempty file with a blank or rejected cached preview is read directly',async()=>{
+  for(const cachedRead of [async()=>'',async()=>{throw Error('temporary');}]) {
+    const {api:a,app}=core();
+    const file={path:'note.md',stat:{size:12,mtime:1}};
+    Object.assign(app.vault,{getAbstractFileByPath:()=>file,cachedRead,read:async()=> '---\nkey: value\n---\nbody'});
+    const entry=a.getContent({file});
+    await entry.promise;
+    assert.equal(entry.markdown,'body');
+  }
+});
 test('previews preserve links and body rules, recognize both image syntaxes', () => {
   const {api:a} = core();
   assert.equal(a.stripContent('---\ntags: a\n---\n[表示](https://example.com)\n本文---区切り---'), '表示\n本文---区切り---');
   assert.equal(a.extractThumb('![[images/a.png|200]]'), 'images/a.png');
   assert.equal(a.extractThumb('![x](images/a.png)'), 'images/a.png');
+});
+
+test('ordered candidates preserve title ties and folder filters without mutating the source',()=>{
+  const {api:a,app}=core();
+  const names=['café','CAFE','alpha','zulu','bravo'];
+  app.vault.getMarkdownFiles=()=>names.map((basename,i)=>({path:String(i)+'.md',basename,parent:{path:['one','two','other','two','one'][i]},stat:{mtime:10,ctime:20}}));
+  a.S.folderFilters=['one','two'];a.S.sortField='name';a.S.sortOrder='asc';
+  const ordered=a.sortArr(a.candidatePages());
+  assert.deepEqual(Array.from(ordered,p=>p.file.name),['bravo','café','CAFE','zulu']);
+  assert.equal(a.filteredPages(ordered,false),ordered);
+  assert.deepEqual(Array.from(a.getPages(),p=>p.file.name),names);
 });
 
 test('property sort substitutes file creation time while preserving zero dates and deterministic ties',()=>{

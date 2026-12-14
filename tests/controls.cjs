@@ -3,20 +3,17 @@ const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {unzipSync}=require('fflate');
 const root=path.resolve(__dirname,'..');
 const host=process.env.KEEP_VIEW_HOST_CSS||path.join(root,'.artifacts/host-css/obsidian.css');
 const theme=process.env.KEEP_VIEW_THEME_CSS||path.join(root,'.artifacts/host-css/minimal.css');
-const oldZip=['keep-view-1.35.0.zip','.artifacts/releases/keep-view-1.35.0.zip'].map(name=>path.join(root,name)).find(fs.existsSync);
-if(!fs.existsSync(host)||!oldZip) throw Error('Provide KEEP_VIEW_HOST_CSS and the 1.35.0 release for the host CSS comparison.');
-const oldCss=Buffer.from(unzipSync(fs.readFileSync(oldZip))['keep-view/styles.css']).toString();
+if(!fs.existsSync(host)) throw Error('Provide KEEP_VIEW_HOST_CSS for the host CSS comparison.');
 const screenshots=path.join(root,'.artifacts/ui');fs.mkdirSync(screenshots,{recursive:true});
 const geometry=el=>{
   const s=getComputedStyle(el),r=el.getBoundingClientRect();
   return {width:r.width,height:r.height,padding:s.padding,radius:s.borderRadius,font:s.fontSize,line:s.lineHeight};
 };
 (async()=>{
-  const browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||'msedge'});
+  const browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL});
   try {
     let reference;
     for(const mobile of [true,false]) {
@@ -24,11 +21,6 @@ const geometry=el=>{
       await page.setContent(`<body class="theme-light ${mobile?'is-mobile':''}"><div class="keep-view-content" style="width:100%"><div class="keep-view-root"><div class="kv-controls"><div class="kv-tree-area"><div class="kv-add-row"><button class="kv-node-btn kv-add-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg><span>追加</span></button></div></div></div></div></div>`);
       await page.addStyleTag({content:fs.readFileSync(host,'utf8')});
       if(fs.existsSync(theme)) await page.addStyleTag({content:fs.readFileSync(theme,'utf8')});
-      if(mobile) {
-        const old=await page.addStyleTag({content:oldCss});
-        reference=await page.locator('.kv-add-btn').evaluate(geometry);
-        await old.evaluate(el=>el.remove());
-      }
       await page.evaluate(()=>{
         const settings=document.createElement('div');settings.className='kv-settings';
         settings.innerHTML='<div class="setting-item"><div class="setting-item-control"><button>初期値に戻す</button><button class="mod-cta">適用</button><select><option>標準</option></select><input type="text" value="created"></div></div>';
@@ -51,8 +43,11 @@ const geometry=el=>{
       await reset.evaluate(el=>{el.blur();el.disabled=true;});assert.deepEqual(await nativeStyles(),nativeDisabled,'Settings preserve native disabled styles');
       await reset.evaluate(el=>{el.disabled=false;});await page.mouse.move(0,0);
       const add=page.locator('.kv-add-btn');
-      assert.deepEqual(await add.evaluate(geometry),reference,'Both devices reproduce the old mobile geometry with actual host CSS');
-      assert.equal(await add.evaluate(el=>getComputedStyle(el).fontWeight),'450');
+      const bounds=await add.evaluate(geometry);
+      if(mobile) reference=bounds;
+      assert.deepEqual(bounds,reference,'The Add target stays consistent across devices');
+      assert.ok(bounds.width>=56 && bounds.width<=68 && bounds.height>=40 && bounds.height<=44);
+      assert.equal(await add.evaluate(el=>getComputedStyle(el).fontWeight),'400');
       assert.equal(await add.evaluate(el=>getComputedStyle(el).color),await add.evaluate(el=>{
         const sample=document.createElement('span');sample.style.color='var(--kv-text-primary)';el.append(sample);const color=getComputedStyle(sample).color;sample.remove();return color;
       }),'Add uses the shared dark control text');

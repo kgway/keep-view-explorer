@@ -46,7 +46,7 @@ test('plugin registers the folded-note bulb for both ribbon and tab',async()=>{
   assert.equal(plugin.ribbonIcon,'keep-view-note-bulb');
   assert.equal(plugin.viewFactory({}).getIcon(),plugin.ribbonIcon);
   assert.ok(icons.get(plugin.ribbonIcon).includes('<path'));
-  assert.ok(icons.has('keep-view-tree'));assert.equal(icons.has('keep-view-export'),false);
+  assert.deepEqual([...icons.keys()],[plugin.ribbonIcon],'Only the plugin logo needs a custom icon');
 });
 
 test('language defaults follow the app and saved choices follow later host changes',async()=>{
