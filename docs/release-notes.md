@@ -3,6 +3,7 @@
 ## Changes in 1.45.2
 
 - Use the same font for the filter example and typed expressions. Keep the full example where it fits and show a shorter example on narrow screens.
+- Restore theme fonts for density and preview length menus and dialog buttons.
 
 ## Changes in 1.45.1
 

@@ -3,6 +3,7 @@
 ## 1.45.2 — filter example typography
 
 - Use the same font for the filter example and typed expressions. Keep the full example where it fits and show a shorter example on narrow screens.
+- Restore theme fonts for density and preview length menus and dialog buttons.
 
 ## 1.45.1 — toolbar and search compatibility
 
