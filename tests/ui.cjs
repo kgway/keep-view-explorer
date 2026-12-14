@@ -1233,10 +1233,9 @@ async function checkConditionContrast(page) {
       });
       assert.equal(example.hintFamily,example.inputFamily,'Formula hint matches the input font family');
       assert.equal(example.hintSize,example.inputSize,'Formula hint matches the input font size');
-      assert.match(example.text,/AND NOT .* OR /);
-      if(width===1200) assert.equal(example.text,language==='en'?'e.g. #work AND NOT #done AND (#hot OR #urgent)':'例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)');
+      assert.equal(example.text,language==='en'?'e.g. #work AND NOT #done AND (#hot OR #urgent)':'例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)');
       console.log('Formula example',language,width,example.used,example.available,example.hintSize,example.text);
-      assert.ok(example.used<=example.available,'The full formula example must fit');
+      if(width===1200) assert.ok(example.used<=example.available,'The full formula example must fit on desktop');
       const assertAdd=async button=>{
         assert.equal(await button.textContent(),language==='ja'?'追加':'Add');
         const bounds=await button.evaluate(el=>{

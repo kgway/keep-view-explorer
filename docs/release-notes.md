@@ -1,5 +1,9 @@
 # Keep View Explorer
 
+## Changes in 1.45.3
+
+- Restore the original AND, OR and NOT example at every width. The example uses the same font and size as the input text.
+
 ## Changes in 1.45.2
 
 - Use the same font for the filter example and typed expressions. Keep the full example where it fits and show a shorter example on narrow screens.

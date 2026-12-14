@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.45.3 — filter example
+
+- Restore the original AND, OR and NOT example at every width. The example uses the same font and size as the input text.
+
 ## 1.45.2 — filter example typography
 
 - Use the same font for the filter example and typed expressions. Keep the full example where it fits and show a shorter example on narrow screens.

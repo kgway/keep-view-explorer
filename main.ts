@@ -1367,18 +1367,6 @@ let previewMeasureContext: CanvasRenderingContext2D|null|undefined;
 const fitPreviewLabels=()=>{
   previewMeasureContext??=window.createEl('canvas').getContext('2d');
   if(!previewMeasureContext) return;
-  const field=container.querySelector<HTMLInputElement>('.kv-formula-input');
-  if(field && field.clientWidth) {
-    const style=window.getComputedStyle(field),example=window.getComputedStyle(field,'::placeholder');
-    const available=field.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-3;
-    previewMeasureContext.font=example.fontWeight+' '+style.fontSize+' '+example.fontFamily;
-    const examples=[msg('例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)'),msg('#仕事 AND NOT (#完了 OR #保留)')];
-    let hint='#A AND NOT (#B OR #C)';
-    for(const text of examples) {
-      if(previewMeasureContext.measureText(text).width<=available) {hint=text;break;}
-    }
-    if(field.placeholder!==hint) field.placeholder=hint;
-  }
   for(const select of container.querySelectorAll<HTMLSelectElement>('.kv-primary-tools select')) {
     const style=window.getComputedStyle(select),context=previewMeasureContext;
     context.font='12px '+style.fontFamily;
