@@ -81,7 +81,7 @@
   "終了日": "End date",
   "期間を解除": "Clear date range",
   "タグなし": "No tags",
-  "例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)": "e.g. #work AND NOT #done AND (#hot OR #urgent)",
+  "例: #仕事 AND NOT #完了 AND (#重要 OR \"急ぎ\")": "e.g. #work AND NOT #done AND (#hot OR \"due\")",
   "クリア": "Clear",
   "{0} 件": "{0} notes",
   "{0}: Vault 全体で {1} 件が未設定または無効。並び替えと期間指定にはファイル作成日時を使います。": "{0}: {1} notes have missing or invalid dates. Sorting and date ranges use file creation time for these notes.",

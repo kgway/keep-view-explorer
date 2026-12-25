@@ -74,11 +74,11 @@
   min-width: 32px;
 }
 .keep-view-root .kv-btn.is-active {
-  --kv-button-color: color-mix(in srgb, var(--kv-accent) 28%, var(--kv-bg));
-  --kv-button-feedback: color-mix(in srgb, var(--kv-accent) 35%, var(--kv-bg));
+  --kv-button-color: color-mix(in srgb, var(--kv-accent) 22%, var(--kv-bg));
+  --kv-button-feedback: color-mix(in srgb, var(--kv-accent) 30%, var(--kv-bg));
   background: var(--kv-button-color);
   color: var(--kv-text-primary);
-  border-color: var(--kv-accent);
+  border-color: transparent;
 }
 .kv-btn.is-danger { color: var(--kv-danger); border-color: var(--kv-danger); }
 .kv-btn:disabled { opacity: 0.35; cursor: default; pointer-events: none; }
@@ -624,10 +624,10 @@ body.theme-dark .kv-card {
 @media (pointer: coarse) {
   /* Avoid iOS focus zoom, which can pan the search field below the keyboard. */
   .kv-dropdown-search { font-size: 16px; min-height: 36px; }
-  .keep-view-content > .keep-view-root { padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px)); }
+  .keep-view-content > .keep-view-root { padding-bottom: calc(128px + max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px))); }
 }
 @container (max-width: 600px) {
-  .keep-view-content > .keep-view-root { padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px)); }
+  .keep-view-content > .keep-view-root { padding-bottom: calc(128px + max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px))); }
 }
 
 .kv-controls .kv-input, .kv-controls .kv-btn { min-height: 34px; }
@@ -678,7 +678,7 @@ body.theme-dark .kv-card {
   font-size: 12px; font-weight: 400; line-height: 1; white-space: nowrap;
   color: var(--kv-control-muted); cursor: pointer;
 }
-.keep-view-root .kv-controls .kv-segment.is-active { background: var(--background-primary); color: var(--text-normal); font-weight: 400; outline: 1px solid var(--background-modifier-border); outline-offset: -1px; }
+.keep-view-root .kv-controls .kv-segment.is-active { background: var(--background-primary); color: var(--text-normal); font-weight: 400; }
 .kv-segment:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .kv-toolbar .kv-date-range { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr) 36px; align-items: center; width: 310px; flex-shrink: 0; }
 .kv-controls .kv-date-range input[type=date] { display: block; box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 5px 3px; font-size: 12px; }

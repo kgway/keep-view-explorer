@@ -2087,7 +2087,7 @@ const render = () => {
   const formulaInput = panel.createEl('input', {
     cls: 'kv-formula-input'+(S.formulaError?' is-error':''),
     type: 'text',
-    placeholder: msg('例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)'),
+    placeholder: msg('例: #仕事 AND NOT #完了 AND (#重要 OR "急ぎ")'),
   });
   formulaInput.value = focused ? draft! : S.formula;
   if (focused && selection) { formulaInput.focus(); formulaInput.setSelectionRange(selection[0],selection[1]); }

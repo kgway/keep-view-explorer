@@ -7,7 +7,7 @@ Browse, filter, and organize notes in a Google Keep-style card view. Narrow resu
 One workflow: 24 notes → project tags → exclude writing → search garden → select the two matches.
 
 - Markdown previews with checklists, images and links.
-- Visual tag trees with AND, OR and NOT.
+- Combine tags and full-text searches with AND, OR and NOT.
 - Folder navigation and bulk tag edits or moves.
 
 ### Find the notes for a project
@@ -17,7 +17,7 @@ Start with the Markdown notes already in your vault. In the demo, select `#proje
 ### Get started
 
 1. Run **Open Keep View Explorer** from the command palette, or use its ribbon icon.
-2. Build a tag tree, choose folders or dates, and add full-text search. Tag filters include nested tags; you can also type an equivalent expression such as `#project AND NOT #writing`.
+2. Combine tags and full-text searches in the tree or type `#work AND (#urgent OR "invoice")`. Nested tags are included. Filter by folder or date as needed.
 3. Right-click cards on desktop or long-press them on mobile to select notes. Use the selection toolbar to edit frontmatter tags or move notes. Inline body tags are preserved.
 
 Your notes remain ordinary Markdown files. English and Japanese interfaces; desktop and mobile layouts. No additional account, advertising or telemetry. See the README for trash behavior, undo limits, local search-cache storage and Markdown external resources.

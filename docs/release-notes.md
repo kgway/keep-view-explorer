@@ -1,5 +1,10 @@
 # Keep View Explorer
 
+## Changes in 1.45.4
+
+- Show a quoted full-text term alongside tags in the filter example.
+- Use a subtle background for active filters and respect mobile safe area insets.
+
 ## Changes in 1.45.3
 
 - Restore the original AND, OR and NOT example at every width. The example uses the same font and size as the input text.
