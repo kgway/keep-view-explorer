@@ -2,6 +2,7 @@
 
 ## 1.45.4
 
+- Use the Keep View Explorer icon for the open command on customizable toolbars.
 - Show a quoted full-text term alongside tags in the filter example.
 - Use a subtle background for active filters and respect mobile safe area insets.
 

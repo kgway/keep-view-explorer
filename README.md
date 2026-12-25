@@ -16,7 +16,7 @@ Start with the Markdown notes already in your vault. In the demo, select `#proje
 
 ### Get started
 
-1. Run **Open Keep View Explorer** from the command palette, or use its ribbon icon.
+1. Run **Open Keep View Explorer** from the command palette or ribbon. On phones with native navigation, add this command under **Settings → Interface → Navigation**.
 2. Combine tags and full-text searches in the tree or type `#work AND (#urgent OR "invoice")`. Nested tags are included. Filter by folder or date as needed.
 3. Right-click cards on desktop or long-press them on mobile to select notes. Use the selection toolbar to edit frontmatter tags or move notes. Inline body tags are preserved.
 

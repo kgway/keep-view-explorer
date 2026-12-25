@@ -47,6 +47,11 @@ test('the TypeScript release bundle preserves existing filters, sorting and opt-
   assert.equal(JSON.stringify(data),original,'Loading must not mutate the saved input');
   assert.equal(commands[0].id,'open');
   assert.equal(icons[0].icon,'keep-view-note-bulb');
+  assert.equal(commands[0].icon,icons[0].icon);
+  let opened=0;
+  plugin.activate=()=>{opened++;};
+  commands[0].callback();
+  assert.equal(opened,1);
 });
 
 test('a fresh TypeScript release bundle starts without requiring a stored data file',async()=>{

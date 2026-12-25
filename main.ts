@@ -2670,7 +2670,7 @@ class KeepViewPlugin extends Plugin {
     this.registerView(VIEW_TYPE, (leaf) => new KeepView(leaf, this));
     const ribbon=this.addRibbonIcon(KEEP_VIEW_ICON, msg('Keep View'), () => this.activate());
     ribbon?.removeAttribute('title');
-    this.addCommand({id:'open', name:msg('Open Keep View'), callback:() => this.activate()});
+    this.addCommand({id:'open', name:msg('Open Keep View'), icon:KEEP_VIEW_ICON, callback:() => this.activate()});
     this.addCommand({id:'import-created',name:msg("Google Keep から日時を取り込む"),callback:()=>this.openMigration()});
     this.settingsTab=new KeepViewSettings(this.app,this);
     this.addSettingTab(this.settingsTab);
