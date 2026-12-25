@@ -811,6 +811,9 @@ async function checkConditionContrast(page) {
     assert.equal(await page.locator('.kv-scroll-rail.is-dragging').count(),0);
     await touch.detach();
     await page.evaluate(()=>document.getElementById('view').scrollTop=1e9);
+    await page.evaluate(()=>document.querySelector('#view > .keep-view-root').style.setProperty('--safe-area-inset-bottom','24px'));
+    assert.ok(await page.locator('#view > .keep-view-root').evaluate(el=>parseFloat(getComputedStyle(el).paddingBottom)>=152));
+    await page.evaluate(()=>document.querySelector('#view > .keep-view-root').style.removeProperty('--safe-area-inset-bottom'));
     const bottomGap=await page.evaluate(()=>{
       const sc=document.getElementById('view');
       const button=sc.querySelector('.kv-load-more-wrap button');
@@ -1233,7 +1236,7 @@ async function checkConditionContrast(page) {
       });
       assert.equal(example.hintFamily,example.inputFamily,'Formula hint matches the input font family');
       assert.equal(example.hintSize,example.inputSize,'Formula hint matches the input font size');
-      assert.equal(example.text,language==='en'?'e.g. #work AND NOT #done AND (#hot OR #urgent)':'例: #仕事 AND NOT #完了 AND (#重要 OR #緊急)');
+      assert.equal(example.text,language==='en'?'e.g. #work AND NOT #done AND (#hot OR "due")':'例: #仕事 AND NOT #完了 AND (#重要 OR "急ぎ")');
       console.log('Formula example',language,width,example.used,example.available,example.hintSize,example.text);
       if(width===1200) assert.ok(example.used<=example.available,'The full formula example must fit on desktop');
       const assertAdd=async button=>{
